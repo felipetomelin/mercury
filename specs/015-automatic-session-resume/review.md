@@ -23,6 +23,11 @@ snapshot/restauração, aviso renderizado, isolamento dos testes e CI.
   do wait no macOS e espera conexão aceita, não existência de socket obsoleto.
 - Teste do Histórico espera a linha do resultado antes de confirmar abertura,
   evitando confundir texto digitado com resultado assíncrono disponível.
+- CI Linux expôs fixtures do revisor Learn que imprimiam e encerravam sem
+  consumir stdin. O simulador agora drena a entrada antes da resposta/saída
+  excessiva, evitando corrida com a escrita assíncrona. As verificações de custo,
+  alvo e limite de saída permanecem; erros inesperados passam a ser impressos.
+  Revisão complementar restrita ao harness, sem alteração do revisor de produção.
 
 ## Segurança e limites
 

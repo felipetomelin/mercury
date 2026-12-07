@@ -14,6 +14,7 @@ MERCURY_ENV, MERCURY_SOCKET_PATH e MERCURY_BIN_PATH herdados.
 | Todos os 17 alvos de integração do Mercury | 157 PASS, zero falhas |
 | Bibliotecas do workspace e doctests, excluindo binário Mercury | 311 PASS, 2 ignorados |
 | Preparação/reparo/opt-outs, revisão final | 5 PASS |
+| Memória/Knowledge após correção dos CLIs sintéticos, paralelos | 135 PASS |
 | Manutenção Python e arquitetura | 80 PASS |
 | `cargo clippy -p mercury --all-targets --locked --offline -- -D warnings` | PASS |
 | `cargo build --workspace --locked --offline` | PASS |
@@ -55,6 +56,12 @@ reattach e handoff.
   falha em `reload_aborts_an_in_flight_command_task_and_its_descendants`, teste
   preexistente com janela de 300 ms. Repetição isolada passou (1/1); não houve
   alteração no subsistema. Rodada principal serial final registrada acima.
+- No primeiro push (`5f440ed`), o job Linux de memória do run 47879301355 falhou
+  em duas verificações de resposta do revisor. Os CLIs sintéticos não consumiam
+  stdin, permitindo encerramento antes da escrita do prompt. O harness passa a
+  drenar stdin e preserva as mesmas asserções. O alvo `reviewer` passou 5/5
+  localmente em execução paralela após a correção; a suíte completa Learn/Knowledge
+  passou 135/135, com Clippy do crate e formatação PASS. Esse run inicial não é PASS.
 
 ## Gates e limites
 

@@ -88,7 +88,12 @@ fn response(content: &str, cost: f64) -> String {
 }
 
 fn printing_script(json: &str) -> String {
-    format!("printf '%s\\n' '{}'", json.replace('\'', "'\\''"))
+    // A reviewer consumes its prompt before replying. Exiting without reading
+    // stdin races the parent's async write and can produce EPIPE on Linux.
+    format!(
+        "cat >/dev/null\nprintf '%s\\n' '{}'",
+        json.replace('\'', "'\\''")
+    )
 }
 
 #[tokio::test]
@@ -126,7 +131,7 @@ async fn reviewer_rejects_response_over_reported_budget() {
         .review(&transcript("Hello"), &targets())
         .await
         .unwrap_err();
-    assert!(matches!(error, ReviewError::OverBudget));
+    assert!(matches!(error, ReviewError::OverBudget), "{error:?}");
 }
 
 #[tokio::test]
@@ -138,7 +143,7 @@ async fn reviewer_rejects_unknown_target_and_sensitive_input() {
         .review(&transcript("Hello"), &targets())
         .await
         .unwrap_err();
-    assert!(matches!(error, ReviewError::InvalidResponse));
+    assert!(matches!(error, ReviewError::InvalidResponse), "{error:?}");
 
     let error = fixture
         .reviewer()
@@ -150,13 +155,13 @@ async fn reviewer_rejects_unknown_target_and_sensitive_input() {
 
 #[tokio::test]
 async fn reviewer_bounds_stdout_and_timeout() {
-    let loud = Fixture::new("head -c 10000 /dev/zero");
+    let loud = Fixture::new("cat >/dev/null\nhead -c 10000 /dev/zero");
     let error = loud
         .reviewer()
         .review(&transcript("Hello"), &targets())
         .await
         .unwrap_err();
-    assert!(matches!(error, ReviewError::OutputTooLarge));
+    assert!(matches!(error, ReviewError::OutputTooLarge), "{error:?}");
 
     let slow = Fixture::new("sleep 5");
     let error = slow

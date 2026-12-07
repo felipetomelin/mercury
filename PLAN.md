@@ -8,7 +8,10 @@ um chat salvo não possuir ID de retomada. Plano/análise concluídos em
 `specs/015-automatic-session-resume/`. Implementação e revisão local concluídas:
 3732 testes principais, 157 integrações, 311 de bibliotecas e 80 de manutenção
 PASS; build, Clippy e formatação PASS. Evidências e ocorrências em
-`specs/015-automatic-session-resume/validation.md`. Publicação/CI em andamento.
+`specs/015-automatic-session-resume/validation.md`. Código publicado em origin/main
+(5f440ed); CI remoto em acompanhamento. CI Linux revelou corrida em CLIs sintéticos
+de Learn: harness ajustado para consumir stdin; Learn/Knowledge 135 PASS e Clippy
+local PASS após o ajuste, sem alterar o revisor de produção.
 
 ## Memória/Obsidian e Learn — implementação portátil, 2026-11-26
 
