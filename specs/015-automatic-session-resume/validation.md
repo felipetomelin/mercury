@@ -76,6 +76,10 @@ reattach e handoff.
   workspace.create como barreira de boot. O fixture também expõe o Python do
   PATH do host no bin temporário, sem depender de /usr/bin/python3. Esse job
   inicial não é PASS; a correção não muda o bootstrap de produção.
+- A primeira tentativa macOS de memória no run 47884091916 não executou passos:
+  o GitHub encerrou a alocação após 15m2s com "The job was not acquired by Runner
+  of type hosted even after multiple attempts" e aviso de capacidade ARM64.
+  Repetição solicitada somente para esse job, sem alterar código nem ignorar testes.
 
 ## Gates e limites
 
@@ -86,21 +90,23 @@ conforme CLAUDE.md/constituição, decisão de 2026-10-29. Não equivalem a PASS
 CI adicionado: `.github/workflows/session-restore.yml`, contratos em Linux/macOS
 incluindo o reinício real com CLI sintético.
 
-Evidência remota observada após publicação:
+Evidência remota observada e conferida pela API do GitHub:
 
-- Retomada em Linux no código de produção 5f440ed: PASS, incluindo preparação,
-  avisos e hook → snapshot → reinício → mesmo ID, em runner novo (7m8s).
-  [Job Linux](https://github.com/felipetomelin/mercury/actions/runs/47879301517/job/146839392204).
-- Memória/Knowledge em Linux no commit corrigido 6573f33: PASS (56s).
-  [Job Linux](https://github.com/felipetomelin/mercury/actions/runs/47880342632/job/146843055502).
-- Retomada em Linux novamente no commit 6573f33: PASS, incluindo reinício real.
-  [Job Linux](https://github.com/felipetomelin/mercury/actions/runs/47880342786/job/146843057445).
-- O job macOS de retomada do commit 6573f33 falhou no harness, conforme registro
-  acima. Após corrigir a barreira de boot e o transporte do fixture, os 11 testes
-  do Histórico passaram localmente novamente, com Clippy global/fmt PASS.
-- Memória/Knowledge em Linux após completar a correção dos fixtures (b1dfce4):
-  PASS. [Job Linux](https://github.com/felipetomelin/mercury/actions/runs/47883051785/job/146852650949).
-  Nova qualificação remota macOS/retomada em acompanhamento.
+| Workflow | Linux | macOS |
+|---|---|---|
+| [Retomada, ce2ffb0](https://github.com/felipetomelin/mercury/actions/runs/47884091653) | PASS, 6m52s | PASS, 8m9s |
+| [Memória/Knowledge, b1dfce4](https://github.com/felipetomelin/mercury/actions/runs/47883051785) | PASS, 52s | PASS, 1m8s |
+| [Repetição Memória/Knowledge, ce2ffb0](https://github.com/felipetomelin/mercury/actions/runs/47884091916) | PASS, 54s | Sem runner na primeira tentativa; repetição solicitada, ainda na fila |
+
+Retomada verifica preparação, opt-outs, avisos e hook → snapshot → encerramento
+do processo → mesmo ID em servidor novo. Memória/Knowledge já passou em ambas
+as plataformas no commit b1dfce4 após corrigir todos os fixtures. Conferido com
+`git diff b1dfce4 ce2ffb0`: somente o harness do Histórico e a documentação mudam;
+crates Learn/Knowledge, workflow de memória, Cargo.toml e Cargo.lock são idênticos.
+O resultado de infraestrutura da repetição não é declarado PASS. O commit final
+de evidências altera somente Markdown; os hashes acima identificam o código testado.
+Rodadas intermediárias duplicadas de retomada foram canceladas após substituição
+pelo commit final; isso não altera os resultados dos jobs já concluídos.
 
 O ajuste posterior do diagnóstico TOML substitui o erro detalhado do parser por
 mensagem fixa, preservando o arquivo e evitando conteúdo privado no log/UI.

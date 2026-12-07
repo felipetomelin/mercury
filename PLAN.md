@@ -8,10 +8,15 @@ um chat salvo não possuir ID de retomada. Plano/análise concluídos em
 `specs/015-automatic-session-resume/`. Implementação e revisão local concluídas:
 3732 testes principais, 157 integrações, 311 de bibliotecas e 80 de manutenção
 PASS; build, Clippy e formatação PASS. Evidências e ocorrências em
-`specs/015-automatic-session-resume/validation.md`. Código publicado em origin/main
-(5f440ed); CI remoto em acompanhamento. CI Linux revelou corrida em CLIs sintéticos
-de Learn: harness ajustado para consumir stdin; Learn/Knowledge 135 PASS e Clippy
-local PASS após o ajuste, sem alterar o revisor de produção.
+`specs/015-automatic-session-resume/validation.md`. Código e fixtures publicados
+até ce2ffb0 em origin/main; CI de retomada Linux/macOS PASS (run 47884091653).
+CI expôs corridas nos CLIs sintéticos de Learn e no readiness do harness de
+reinício: fixtures corrigidos e isolados; Learn/Knowledge 135 PASS, três repetições
+paralelas 14/14 e Histórico 11/11 PASS. Memória/Knowledge Linux/macOS PASS no
+commit b1dfce4 (run 47883051785), com código de memória idêntico ao ce2ffb0.
+Repetição no ce2ffb0: Linux PASS; macOS não recebeu runner por falta de capacidade
+ARM64 do GitHub; nova tentativa solicitada. Limitação de infraestrutura registrada,
+sem alteração no revisor de produção nem deploy de instalações pessoais.
 
 ## Memória/Obsidian e Learn — implementação portátil, 2026-11-26
 
