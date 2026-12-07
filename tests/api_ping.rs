@@ -143,6 +143,11 @@ fn spawn_mercury_with_options(
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("MERCURY_SOCKET_PATH", socket_path);

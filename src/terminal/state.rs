@@ -162,6 +162,7 @@ pub struct TerminalState {
     agent_process_acquisition_pending: bool,
     pub pending_agent_resume_plan: Option<crate::agent_resume::AgentResumePlan>,
     pub restore_error: Option<String>,
+    pub last_known_agent_for_restore: Option<Agent>,
 }
 
 impl TerminalState {
@@ -202,6 +203,7 @@ impl TerminalState {
             agent_process_acquisition_pending: false,
             pending_agent_resume_plan: None,
             restore_error: None,
+            last_known_agent_for_restore: None,
         }
     }
 
@@ -1437,10 +1439,21 @@ impl TerminalState {
             == ("mercury:opencode", "opencode", Some("select"), None)
     }
 
+    fn clear_missing_session_warning(&mut self) {
+        if self
+            .restore_error
+            .as_deref()
+            .is_some_and(|s| s.starts_with("Conversation not resumed:"))
+        {
+            self.restore_error = None;
+        }
+    }
+
     pub fn set_persisted_agent_session(
         &mut self,
         session: crate::agent_resume::PersistedAgentSession,
     ) {
+        self.clear_missing_session_warning();
         self.persisted_agent_session = Some(session);
     }
 
@@ -1680,6 +1693,7 @@ impl TerminalState {
         if self.managed_agent_launch_session.as_ref() == Some(&persisted_session) {
             self.managed_agent_launch_session = None;
         }
+        self.clear_missing_session_warning();
         self.persisted_agent_session = Some(persisted_session);
         let current_session = self.current_session_identity_for_persistence();
         if previous_session.is_some() && previous_session != current_session {

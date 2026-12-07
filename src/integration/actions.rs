@@ -16,7 +16,10 @@ use super::{KIMI_MIN_VERSION, PI_EXTENSION_INSTALL_NAME};
 pub(crate) fn install_target(
     target: crate::api::schema::IntegrationTarget,
 ) -> io::Result<Vec<String>> {
-    let result = install_target_inner(target);
+    let result = install_target_inner(target).and_then(|messages| {
+        super::session_restore::set_disabled(target, false)?;
+        Ok(messages)
+    });
     let outcome = if result.is_ok() { "ok" } else { "error" };
     crate::logging::integration_action("install", integration_target_label(target), outcome);
     result
@@ -333,6 +336,7 @@ fn install_target_inner(target: crate::api::schema::IntegrationTarget) -> io::Re
 pub(crate) fn uninstall_target(
     target: crate::api::schema::IntegrationTarget,
 ) -> io::Result<Vec<String>> {
+    super::session_restore::set_disabled(target, true)?;
     let messages = match target {
         crate::api::schema::IntegrationTarget::Pi => {
             let result = uninstall_pi()?;

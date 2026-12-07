@@ -80,6 +80,11 @@ fn spawn_server_with_env(
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("MERCURY_SOCKET_PATH", api_socket);
@@ -124,6 +129,11 @@ fn spawn_named_session_server(
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("MERCURY_SESSION", session_name);
@@ -159,6 +169,11 @@ fn spawn_default_session_server(config_home: &Path, runtime_dir: &Path) -> Spawn
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
@@ -205,6 +220,11 @@ fn spawn_server_with_args_and_socket_env(
     }
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env_remove("MERCURY_SESSION");

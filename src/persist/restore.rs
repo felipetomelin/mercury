@@ -683,6 +683,12 @@ fn restore_tab(
             Ok(runtime) => {
                 let terminal_id = TerminalId::alloc();
                 let mut terminal = TerminalState::new(terminal_id.clone(), cwd.clone());
+                restore_missing_session_warning(
+                    &mut terminal,
+                    saved_pane,
+                    runtime_context.resume_agents_on_restore,
+                    was_imported || startup.duplicate_agent_session,
+                );
                 if was_imported {
                     if let Some(argv) = saved_launch_argv {
                         terminal = terminal.with_launch_argv(argv).with_respawn_shell_on_exit();
@@ -803,6 +809,38 @@ fn restore_tab(
         )),
         failed_imports,
     )
+}
+
+fn restore_missing_session_warning(
+    terminal: &mut TerminalState,
+    pane: Option<&super::snapshot::PaneSnapshot>,
+    enabled: bool,
+    skip: bool,
+) {
+    let Some(pane) = pane else {
+        return;
+    };
+    let agent = pane
+        .last_known_agent
+        .as_deref()
+        .or(pane.managed_agent_kind.as_deref())
+        .or_else(|| pane.agent_session.as_ref().map(|s| s.agent.as_str()))
+        .and_then(crate::detect::parse_agent_label);
+    terminal.last_known_agent_for_restore = agent;
+    if !enabled
+        || skip
+        || !matches!(
+            agent,
+            Some(crate::detect::Agent::Claude | crate::detect::Agent::Codex)
+        )
+    {
+        return;
+    }
+    let label = crate::detect::agent_label(agent.unwrap());
+    terminal.restore_error = Some(format!(
+        "Conversation not resumed: no usable {label} session ID was saved. \
+         Run mercury integration install {label}, then open the conversation once from History."
+    ));
 }
 
 fn pane_restore_startup<'a>(
@@ -1008,6 +1046,45 @@ fn collect_ids_inner(node: &Node, ids: &mut Vec<PaneId>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_session_warning_is_actionable_opt_out_aware_and_cleared_by_binding() {
+        let pane: super::super::snapshot::PaneSnapshot = serde_json::from_value(
+            serde_json::json!({"cwd":"/fixture","last_known_agent":"codex"}),
+        )
+        .unwrap();
+        for (enabled, skip, expected) in [
+            (true, false, true),
+            (false, false, false),
+            (true, true, false),
+        ] {
+            let mut terminal =
+                TerminalState::new(TerminalId::alloc(), std::path::PathBuf::from("/fixture"));
+            restore_missing_session_warning(&mut terminal, Some(&pane), enabled, skip);
+            assert_eq!(terminal.restore_error.is_some(), expected);
+            assert_eq!(
+                terminal.last_known_agent_for_restore,
+                Some(crate::detect::Agent::Codex)
+            );
+            if expected {
+                let message = terminal.restore_error.as_ref().unwrap();
+                assert!(message.contains("no usable codex session ID"));
+                assert!(message.contains("integration install codex"));
+                assert!(message.contains("History"));
+            }
+            terminal.set_persisted_agent_session(crate::agent_resume::PersistedAgentSession {
+                source: "mercury:codex".into(),
+                agent: "codex".into(),
+                session_ref: crate::agent_resume::AgentSessionRef::id("exact-session").unwrap(),
+            });
+            assert!(terminal.restore_error.is_none());
+        }
+        let legacy: super::super::snapshot::PaneSnapshot =
+            serde_json::from_value(serde_json::json!({"cwd":"/fixture"})).unwrap();
+        let mut terminal =
+            TerminalState::new(TerminalId::alloc(), std::path::PathBuf::from("/fixture"));
+        restore_missing_session_warning(&mut terminal, Some(&legacy), true, false);
+        assert!(terminal.restore_error.is_none());
+    }
 
     fn test_session_path(name: &str) -> String {
         std::env::current_dir()
@@ -1466,6 +1543,7 @@ mod tests {
                             label: Some("reviewer".into()),
                             agent_name: Some("reviewer".into()),
                             managed_agent_kind: Some("opencode".into()),
+                            last_known_agent: None,
                             agent_session: Some(super::super::snapshot::PaneAgentSessionSnapshot {
                                 source: "mercury:opencode".into(),
                                 agent: "opencode".into(),
@@ -1553,6 +1631,7 @@ mod tests {
                                 label: None,
                                 agent_name: None,
                                 managed_agent_kind: None,
+                                last_known_agent: None,
                                 agent_session: None,
                                 agent_resume: None,
                                 launch_argv: None,
@@ -1565,6 +1644,7 @@ mod tests {
                                 label: None,
                                 agent_name: None,
                                 managed_agent_kind: None,
+                                last_known_agent: None,
                                 agent_session: None,
                                 agent_resume: None,
                                 launch_argv: None,
@@ -1619,6 +1699,7 @@ mod tests {
                     label: None,
                     agent_name: None,
                     managed_agent_kind: None,
+                    last_known_agent: None,
                     agent_session: None,
                     agent_resume: None,
                     launch_argv: None,
@@ -1630,6 +1711,7 @@ mod tests {
             label: Some("planner".into()),
             agent_name: Some("planner".into()),
             managed_agent_kind: None,
+            last_known_agent: None,
             agent_session: Some(super::super::snapshot::PaneAgentSessionSnapshot {
                 source: "mercury:codex".into(),
                 agent: "codex".into(),
@@ -1782,6 +1864,7 @@ mod tests {
                             label: None,
                             agent_name: None,
                             managed_agent_kind: None,
+                            last_known_agent: None,
                             agent_session: Some(super::super::snapshot::PaneAgentSessionSnapshot {
                                 source: "mercury:codex".into(),
                                 agent: "codex".into(),
@@ -2093,6 +2176,7 @@ mod tests {
                 label: None,
                 agent_name: None,
                 managed_agent_kind: None,
+                last_known_agent: None,
                 agent_session: None,
                 agent_resume: None,
                 launch_argv: None,

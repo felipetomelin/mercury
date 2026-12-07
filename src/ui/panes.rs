@@ -407,6 +407,30 @@ pub(super) fn render_panes(
                 && app.pane_exposes_host_cursor(ws_idx, info.id);
             rt.render(frame, info.inner_rect, show_cursor);
             render_pane_scrollbar(app, frame, info, rt);
+            if let Some(reason) = ws
+                .tabs
+                .get(target.tab_index)
+                .and_then(|t| t.terminal_id(info.id))
+                .and_then(|id| app.terminals.get(id))
+                .and_then(|t| t.restore_error.as_deref())
+            {
+                if info.inner_rect.height > 1 && info.inner_rect.width > 0 {
+                    let banner = Rect::new(
+                        info.inner_rect.x,
+                        info.inner_rect.y,
+                        info.inner_rect.width,
+                        info.inner_rect.height.saturating_sub(1).min(3),
+                    );
+                    frame.render_widget(
+                        Paragraph::new(reason).wrap(Wrap { trim: false }).style(
+                            Style::default()
+                                .fg(app.palette.yellow)
+                                .bg(app.palette.panel_bg),
+                        ),
+                        banner,
+                    );
+                }
+            }
         } else if let Some(reason) = ws
             .tabs
             .get(target.tab_index)
@@ -887,6 +911,49 @@ mod tests {
         let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
         assert!(text.contains("Saved directory is unavailable."));
         assert!(cursor.is_none_or(|cursor| !cursor.visible));
+    }
+
+    #[tokio::test]
+    async fn missing_conversation_warning_is_visible_while_shell_runtime_remains_usable() {
+        let mut app = AppState::test_new();
+        app.workspaces = vec![Workspace::test_new("missing-id")];
+        app.active = Some(0);
+        app.ensure_test_terminals();
+        let pane = app.workspaces[0].tabs[0].root_pane;
+        let id = app.workspaces[0].terminal_id(pane).unwrap().clone();
+        app.terminals.get_mut(&id).unwrap().restore_error = Some(
+            "Conversation not resumed: no usable codex session ID was saved. Open History once."
+                .into(),
+        );
+        let (runtime, mut input) = TerminalRuntime::test_with_channel_capacity(80, 24, 4);
+        let mut runtimes = TerminalRuntimeRegistry::new();
+        runtimes.insert(id.clone(), runtime);
+        let area = Rect::new(0, 0, 100, 24);
+        let layout = crate::ui::compute_tab_surface_for(
+            &app,
+            &runtimes,
+            Some(crate::ui::TabSurfaceTarget {
+                workspace_index: 0,
+                tab_index: 0,
+            }),
+            area,
+            false,
+            Default::default(),
+        );
+        let (buffer, _, _, _) =
+            crate::server::render_stream::render_tab_surface_virtual(&app, &runtimes, layout, area);
+        let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("Conversation not resumed:"));
+        assert!(text.contains("Open History once."));
+        runtimes
+            .get(&id)
+            .unwrap()
+            .try_send_bytes(bytes::Bytes::from_static(b"pwd\r"))
+            .unwrap();
+        assert_eq!(
+            input.try_recv().unwrap(),
+            bytes::Bytes::from_static(b"pwd\r")
+        );
     }
 
     #[test]

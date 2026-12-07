@@ -268,6 +268,8 @@ pub struct SessionConfig {
     /// Resume supported AI-agent panes into their native conversation sessions
     /// when restoring a Mercury session. Default: true.
     pub resume_agents_on_restore: bool,
+    /// Prepare installed Claude/Codex session hooks at server startup. Default: true.
+    pub auto_install_agent_integrations: bool,
     /// Milliseconds between automatic agent restores. Zero disables spacing.
     pub startup_per_agent_delay_ms: u32,
 }
@@ -276,6 +278,7 @@ impl Default for SessionConfig {
     fn default() -> Self {
         Self {
             resume_agents_on_restore: true,
+            auto_install_agent_integrations: true,
             startup_per_agent_delay_ms: 100,
         }
     }
@@ -1459,15 +1462,18 @@ new_cwd = "~/Projects"
     fn resume_agents_on_restore_defaults_on_and_parses() {
         let default_config = Config::default();
         assert!(default_config.session.resume_agents_on_restore);
+        assert!(default_config.session.auto_install_agent_integrations);
         assert_eq!(default_config.session.startup_per_agent_delay_ms, 100);
 
         let toml = r#"
 [session]
 resume_agents_on_restore = false
+auto_install_agent_integrations = false
 startup_per_agent_delay_ms = 0
 "#;
         let config: Config = toml::from_str(toml).unwrap();
         assert!(!config.session.resume_agents_on_restore);
+        assert!(!config.session.auto_install_agent_integrations);
         assert_eq!(config.session.startup_per_agent_delay_ms, 0);
     }
 

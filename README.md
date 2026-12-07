@@ -131,6 +131,15 @@ control automatic work. Explicit `enabled = false` settings remain respected.
 → [Continuous learning and automation](docs/knowledge/continuous-learning.md)
 → [Knowledge and GraphRAG setup](docs/knowledge/README.md)
 
+## Conversation restore
+
+Mercury resumes saved agent conversations by default and prepares installed
+Claude/Codex session hooks at server startup. Missing saved identities produce
+a recovery warning. Automatic setup and native resume can be disabled separately;
+explicit integration uninstalls are remembered.
+
+→ [Automatic conversation restore](docs/dev/automatic-session-resume.md)
+
 ## Project status
 
 An independent project under active development, based on

@@ -1,5 +1,15 @@
 # Mercury — Plano e Levantamento
 
+## Retomada por padrão — 2026-12-07
+
+Spec 015 aprovada pelo usuário para execução e publicação no GitHub. Preparar
+integrações Claude/Codex automaticamente, respeitar opt-outs e avisar quando
+um chat salvo não possuir ID de retomada. Plano/análise concluídos em
+`specs/015-automatic-session-resume/`. Implementação e revisão local concluídas:
+3732 testes principais, 157 integrações, 311 de bibliotecas e 80 de manutenção
+PASS; build, Clippy e formatação PASS. Evidências e ocorrências em
+`specs/015-automatic-session-resume/validation.md`. Publicação/CI em andamento.
+
 ## Memória/Obsidian e Learn — implementação portátil, 2026-11-26
 
 Spec 014 implementa checkpoints de tarefas com o chat aberto, diário privado e

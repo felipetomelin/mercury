@@ -419,8 +419,10 @@ const DEFAULT_CONFIG: &str = r##"# mercury configuration
 
 [session]
 # Resume supported AI-agent panes into their native conversation sessions after
-# a Mercury server restart. Requires official integrations that report session refs.
+# a Mercury server restart. Uses official integrations that report session refs.
 # resume_agents_on_restore = true
+# Prepare/repair installed Claude and Codex integrations automatically at startup.
+# auto_install_agent_integrations = true
 # Milliseconds between automatic agent restores; 0 starts them without spacing.
 # startup_per_agent_delay_ms = 100
 

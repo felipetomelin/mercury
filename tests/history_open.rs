@@ -98,6 +98,14 @@ impl Fixture {
         }
         command
             .env("XDG_CONFIG_HOME", self.root.join("config"))
+            .env(
+                "CLAUDE_CONFIG_DIR",
+                (self.root.join("config")).join("test-agent-homes/claude"),
+            )
+            .env(
+                "CODEX_HOME",
+                (self.root.join("config")).join("test-agent-homes/codex"),
+            )
             .env("XDG_RUNTIME_DIR", self.root.join("runtime"))
             .env("MERCURY_SOCKET_PATH", self.socket())
             .env("MERCURY_CONFIG_PATH", self.root.join("config.toml"))
@@ -149,11 +157,16 @@ impl Fixture {
         let mock_codex = mock_bin.join("codex");
         fs::write(
             &mock_codex,
-            "#!/bin/sh\nprintf 'mock-codex-resume:%s\\n' \"$*\"\nread pause\n",
+            "#!/bin/sh\nif [ \"$1\" = app-server ]; then exit 1; fi\nif [ \"$1\" = --version ]; then echo 'codex fixture'; exit 0; fi\nprintf 'mock-codex-resume:%s\\n' \"$*\"\nread pause\n",
         )
         .unwrap();
         fs::set_permissions(&mock_codex, fs::Permissions::from_mode(0o700)).unwrap();
 
+        self.spawn_existing();
+    }
+
+    fn spawn_existing(&mut self) {
+        let mock_bin = self.root.join("bin");
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 24,
@@ -168,6 +181,14 @@ impl Fixture {
         }
         command.arg("server");
         command.env("XDG_CONFIG_HOME", self.root.join("config"));
+        command.env(
+            "CLAUDE_CONFIG_DIR",
+            (self.root.join("config")).join("test-agent-homes/claude"),
+        );
+        command.env(
+            "CODEX_HOME",
+            (self.root.join("config")).join("test-agent-homes/codex"),
+        );
         command.env("XDG_RUNTIME_DIR", self.root.join("runtime"));
         command.env("XDG_DATA_HOME", self.root.join("data"));
         command.env("MERCURY_SOCKET_PATH", self.socket());
@@ -183,12 +204,13 @@ impl Fixture {
         self.server = Some(child);
         self._pty = Some(pair.master);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !self.socket().exists() && Instant::now() < deadline {
+        while Instant::now() < deadline {
+            if UnixStream::connect(self.socket()).is_ok() {
+                return;
+            }
             thread::sleep(Duration::from_millis(25));
         }
-        if !self.socket().exists() {
-            panic!("isolated server did not create socket");
-        }
+        panic!("isolated server did not accept API connections");
     }
 
     fn client(&self) -> ClientPty {
@@ -206,6 +228,14 @@ impl Fixture {
         }
         command.arg("client");
         command.env("XDG_CONFIG_HOME", self.root.join("config"));
+        command.env(
+            "CLAUDE_CONFIG_DIR",
+            (self.root.join("config")).join("test-agent-homes/claude"),
+        );
+        command.env(
+            "CODEX_HOME",
+            (self.root.join("config")).join("test-agent-homes/codex"),
+        );
         command.env("XDG_RUNTIME_DIR", self.root.join("runtime"));
         command.env("MERCURY_SOCKET_PATH", self.socket());
         command.env("MERCURY_CONFIG_PATH", self.root.join("config.toml"));
@@ -322,7 +352,10 @@ fn history_tab_reopens_fixture_session_in_new_pane_without_real_provider() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let screen = client.screen();
-        if screen.contains("History") && screen.contains("fixture-needle") {
+        if screen
+            .lines()
+            .any(|line| line.contains("CI/CD fixture") && line.contains("fixture-needle"))
+        {
             break;
         }
         assert!(Instant::now() < deadline, "History result absent: {screen}");
@@ -619,4 +652,86 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tok
             .count(),
         2
     );
+}
+
+#[test]
+fn automatic_hooks_capture_id_and_cold_restart_resumes_without_history_selection() {
+    let mut fixture = Fixture::new();
+    fixture.start();
+    let hook = fixture.root.join("codex/mercury-agent-state.sh");
+    assert!(
+        hook.is_file(),
+        "startup must prepare the integration without a manual install"
+    );
+    let registrations: Value =
+        serde_json::from_slice(&fs::read(fixture.root.join("codex/hooks.json")).unwrap()).unwrap();
+    assert!(registrations["hooks"]["SessionStart"]
+        .as_array()
+        .is_some_and(|v| !v.is_empty()));
+    let created = request(
+        &fixture.socket(),
+        json!({"id":"create","method":"workspace.create","params":{"cwd":fixture.root.join("project"),"focus":true}}),
+    );
+    assert_eq!(created["result"]["type"], "workspace_created");
+    let mut command = Command::new("/bin/sh");
+    command
+        .arg(&hook)
+        .arg("session")
+        .env("MERCURY_ENV", "1")
+        .env("MERCURY_SOCKET_PATH", fixture.socket())
+        .env("MERCURY_PANE_ID", "w1:p1")
+        .env_remove("CODEX_THREAD_ID")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null());
+    let mut child = command.spawn().unwrap();
+    let input = json!({"hook_event_name":"SessionStart","session_id":"fixture-codex","source":"startup","transcript_path":fixture.root.join("codex/sessions/2024/01/02/rollout-fixture-codex.jsonl")});
+    writeln!(child.stdin.take().unwrap(), "{input}").unwrap();
+    assert!(child.wait().unwrap().success());
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let saved = ["mercury-dev", "mercury"]
+            .into_iter()
+            .filter_map(|name| {
+                fs::read(fixture.root.join("config").join(name).join("session.json")).ok()
+            })
+            .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .any(|snapshot| {
+                snapshot["workspaces"].as_array().is_some_and(|workspaces| {
+                    workspaces.iter().any(|w| {
+                        w["tabs"].as_array().is_some_and(|tabs| {
+                            tabs.iter().any(|t| {
+                                t["panes"].as_object().is_some_and(|panes| {
+                                    panes
+                                        .values()
+                                        .any(|p| p["agent_session"]["value"] == "fixture-codex")
+                                })
+                            })
+                        })
+                    })
+                })
+            });
+        if saved {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "hook session ID was not persisted"
+        );
+        thread::sleep(Duration::from_millis(30));
+    }
+    // Simulate closing the isolated server after the checkpoint reached disk.
+    // Recovery must work across process death, not only a live detach/reattach.
+    let mut server = fixture.server.take().unwrap();
+    let pid = server.process_id();
+    // portable-pty's kill() sends SIGHUP on Unix; use SIGKILL here to model
+    // actual process death rather than Mercury's reload/detach signal handling.
+    assert_eq!(unsafe { libc::kill(pid.unwrap() as i32, libc::SIGKILL) }, 0);
+    // Close the unread master before waiting: macOS can keep an exiting PTY
+    // child in tty teardown while that master is still held by the harness.
+    fixture._pty.take();
+    server.wait().unwrap();
+    support::unregister_spawned_mercury_pid(pid);
+    fixture.spawn_existing();
+    let client = fixture.client();
+    wait_for_mock_resume(&fixture, "w1:p1", Some(&client));
 }

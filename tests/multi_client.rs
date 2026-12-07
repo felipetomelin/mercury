@@ -91,6 +91,11 @@ fn spawn_server(config: &Path, runtime: &Path, api: &Path) -> SpawnedMercury {
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime);
     cmd.env("XDG_DATA_HOME", runtime.join("data"));
     cmd.env("MERCURY_SOCKET_PATH", api);
@@ -120,6 +125,11 @@ fn spawn_client(config: &Path, runtime: &Path, api: &Path) -> SpawnedMercury {
     cmd.arg("client");
     cmd.env("MERCURY_DISABLE_SOUND", "1");
     cmd.env("XDG_CONFIG_HOME", config);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime);
     cmd.env("MERCURY_SOCKET_PATH", api);
     cmd.env_remove("MERCURY_CLIENT_SOCKET_PATH");

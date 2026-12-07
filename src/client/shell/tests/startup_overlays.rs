@@ -315,7 +315,7 @@ fn startup_onboarding_is_client_rendered_and_modal() {
     assert!(text.contains("terminal workspace manager for coding agents"));
     assert!(text.contains("this is a mouse-first terminal"));
     assert!(text.contains("ctrl+b enters prefix mode"));
-    assert!(text.contains("install optional agent integrations"));
+    assert!(text.contains("session hooks are prepared automatically"));
     assert_eq!(state.hits.overlay_primary.width, 12);
 
     let ignored = state.handle_input_bytes(b"x");

@@ -49,6 +49,11 @@ impl SessionConfig {
         Command::new(env!("CARGO_BIN_EXE_mercury"))
             .args(["session", "delete", name, "--json"])
             .env("XDG_CONFIG_HOME", &self.root)
+            .env(
+                "CLAUDE_CONFIG_DIR",
+                (self.root).join("test-agent-homes/claude"),
+            )
+            .env("CODEX_HOME", (self.root).join("test-agent-homes/codex"))
             .env_remove("MERCURY_SESSION")
             .env_remove("MERCURY_SOCKET_PATH")
             .env_remove("MERCURY_CLIENT_SOCKET_PATH")

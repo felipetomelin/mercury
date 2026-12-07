@@ -63,6 +63,14 @@ impl Fixture {
         let mut command = Command::new(env!("CARGO_BIN_EXE_mercury"));
         command
             .env("XDG_CONFIG_HOME", self.root.join("config"))
+            .env(
+                "CLAUDE_CONFIG_DIR",
+                (self.root.join("config")).join("test-agent-homes/claude"),
+            )
+            .env(
+                "CODEX_HOME",
+                (self.root.join("config")).join("test-agent-homes/codex"),
+            )
             .env("XDG_RUNTIME_DIR", self.root.join("runtime"))
             .env("MERCURY_SOCKET_PATH", self.socket())
             .env("MERCURY_CONFIG_PATH", self.root.join("config.toml"));
@@ -142,6 +150,14 @@ impl Fixture {
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
         command.arg("server");
         command.env("XDG_CONFIG_HOME", self.root.join("config"));
+        command.env(
+            "CLAUDE_CONFIG_DIR",
+            (self.root.join("config")).join("test-agent-homes/claude"),
+        );
+        command.env(
+            "CODEX_HOME",
+            (self.root.join("config")).join("test-agent-homes/codex"),
+        );
         command.env("XDG_RUNTIME_DIR", self.root.join("runtime"));
         command.env("XDG_DATA_HOME", self.root.join("data"));
         command.env("MERCURY_SOCKET_PATH", self.socket());

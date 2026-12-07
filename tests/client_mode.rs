@@ -133,6 +133,11 @@ fn spawn_client_process_with_args_and_env(
     cmd.env("MERCURY_DISABLE_SOUND", "1");
     cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("CLAUDE_CONFIG_DIR", config_home.join("fixture-claude"));
     cmd.env("CODEX_HOME", config_home.join("fixture-codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -212,6 +217,11 @@ fn spawn_server_with_config_and_env(
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("CLAUDE_CONFIG_DIR", config_home.join("fixture-claude"));
     cmd.env("CODEX_HOME", config_home.join("fixture-codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
@@ -1237,6 +1247,11 @@ fn client_sees_headless_startup_config_diagnostic() {
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("MERCURY_SOCKET_PATH", &api_socket);
@@ -1300,6 +1315,11 @@ fn server_unreachable_shows_clear_error() {
         .arg("client")
         .env("MERCURY_DISABLE_SOUND", "1")
         .env("XDG_CONFIG_HOME", &config_home)
+        .env(
+            "CLAUDE_CONFIG_DIR",
+            (config_home).join("test-agent-homes/claude"),
+        )
+        .env("CODEX_HOME", (config_home).join("test-agent-homes/codex"))
         .env("XDG_RUNTIME_DIR", &runtime_dir)
         .env("XDG_STATE_HOME", runtime_dir.join("state"))
         .env("MERCURY_SOCKET_PATH", &api_socket)
@@ -2871,6 +2891,11 @@ fn client_receives_notify_on_agent_state_change() {
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("MERCURY_SOCKET_PATH", &api_socket);

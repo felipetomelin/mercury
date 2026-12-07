@@ -46,6 +46,12 @@ pub fn run_server() -> io::Result<()> {
         Err(err) => return Err(err),
     };
 
+    let restore_warnings =
+        crate::integration::session_restore::ensure(&loaded_config.config.session);
+    let startup_diagnostic = combine_startup_diagnostics(
+        config::config_diagnostic_summary(&loaded_config.diagnostics),
+        &restore_warnings,
+    );
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -56,7 +62,7 @@ pub fn run_server() -> io::Result<()> {
         let mut app = app::App::new(
             &loaded_config.config,
             app::AppPolicy::PRODUCTION,
-            config::config_diagnostic_summary(&loaded_config.diagnostics),
+            startup_diagnostic,
             api_rx,
             event_hub,
         );
@@ -197,6 +203,12 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
         crate::server::handoff::report_ready(&mut received.stream)?;
         crate::server::handoff::wait_committed(&mut received.stream)?;
         server.app.assume_handoff_ownership();
+        let restore_warnings =
+            crate::integration::session_restore::ensure(&loaded_config.config.session);
+        server.app.state.config_diagnostic = combine_startup_diagnostics(
+            server.app.state.config_diagnostic.take(),
+            &restore_warnings,
+        );
         server.app.unpause_handoff_readers();
         server.pending_handoff_repaint_nudge = true;
         if let Err(error) = server.app.enable_cron() {
@@ -246,4 +258,10 @@ fn print_ready_message(api_socket: &Path, client_socket: &Path) {
 /// Initialize logging for the server process.
 fn init_logging() {
     crate::logging::init_file_logging("mercury-server.log");
+}
+
+fn combine_startup_diagnostics(existing: Option<String>, warnings: &[String]) -> Option<String> {
+    let mut messages: Vec<String> = existing.into_iter().collect();
+    messages.extend_from_slice(warnings);
+    (!messages.is_empty()).then(|| messages.join("; "))
 }

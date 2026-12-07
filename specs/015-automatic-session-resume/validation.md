@@ -1,0 +1,73 @@
+# Evidências de validação — 2026-12-07
+
+Ambiente local: macOS arm64, Rust 1.96.1 fixado pelo repositório, Zig 0.16.0.
+Cargo executado com lockfile e cache offline; homes de provedores temporários.
+Testes de IPC/PTY executados fora da restrição de socket do sandbox, removendo
+MERCURY_STARTUP_CWD, MERCURY_WORKSPACE_ID, MERCURY_TAB_ID, MERCURY_PANE_ID,
+MERCURY_ENV, MERCURY_SOCKET_PATH e MERCURY_BIN_PATH herdados.
+
+## Resultados locais
+
+| Verificação | Resultado |
+|---|---|
+| Binário principal, serial, revisão final | 3732 PASS, 14 ignorados, zero falhas |
+| Todos os 17 alvos de integração do Mercury | 157 PASS, zero falhas |
+| Bibliotecas do workspace e doctests, excluindo binário Mercury | 311 PASS, 2 ignorados |
+| Preparação/reparo/opt-outs, revisão final | 5 PASS |
+| Manutenção Python e arquitetura | 80 PASS |
+| `cargo clippy -p mercury --all-targets --locked --offline -- -D warnings` | PASS |
+| `cargo build --workspace --locked --offline` | PASS |
+| `cargo fmt --all -- --check` e `git diff --check` | PASS |
+| Busca local de padrões de credenciais/caminhos pessoais no texto novo | Zero achados |
+
+Comandos de testes: `cargo test -p mercury --bin mercury`,
+`cargo test -p mercury --test '*'` e `cargo test --workspace --exclude mercury`,
+todos com `--locked --offline -- --test-threads=1`. Preparação final filtrada por
+`session_restore`. Manutenção: `python3 -m unittest` dos módulos
+scripts.test_agent_detection_manifest_check, scripts.test_hermes_integration_asset,
+scripts.test_package_windows_conpty, scripts.test_vendor_libghostty_vt,
+scripts.test_vendor_portable_pty, scripts.test_windows_cross,
+scripts.test_windows_input e scripts.test_ui_hot_path_architecture.
+
+## Contrato ponta a ponta
+
+`automatic_hooks_capture_id_and_cold_restart_resumes_without_history_selection`
+inicia servidor real com CLI sintético em instalação temporária. Confirma
+preparação automática, executa o hook instalado, observa o ID exato no snapshot,
+encerra o processo, inicia outro servidor sobre o mesmo estado e confirma
+`codex resume fixture-codex` no pane original sem abrir o Histórico.
+
+Testes de estado/UI cobrem aviso por falta de ID, opt-outs, shell utilizável,
+limpeza após vínculo e snapshot compatível. Preparação cobre idempotência,
+registro/flag ausentes, hooks/statusline próprios, configuração inválida e
+desinstalação/instalação explícitas. Integrações incluem Histórico, detach,
+reattach e handoff.
+
+## Ocorrências preservadas na avaliação
+
+- O primeiro ensaio do reinício bloqueou no harness macOS mantendo o master PTY
+  aberto durante wait; fechamento e prontidão do socket foram corrigidos. A
+  execução ampla interrompida nessa versão não foi contabilizada como PASS.
+- Histórico apresentou corrida: texto digitado era confundido com resultado de
+  busca pronto. A espera agora exige a linha do resultado; integração completa
+  posterior passou com 11/11 nesse alvo.
+- Uma rodada principal concorrente com integrações registrou 3731 PASS e uma
+  falha em `reload_aborts_an_in_flight_command_task_and_its_descendants`, teste
+  preexistente com janela de 300 ms. Repetição isolada passou (1/1); não houve
+  alteração no subsistema. Rodada principal serial final registrada acima.
+
+## Gates e limites
+
+Revisão local consolidada em review.md: nenhum bloqueador identificado.
+SonarQube/Veracode/Wiz/cobertura quantitativa dispensados e não executados,
+conforme CLAUDE.md/constituição, decisão de 2026-10-29. Não equivalem a PASS.
+
+CI adicionado: `.github/workflows/session-restore.yml`, contratos em Linux/macOS
+incluindo o reinício real com CLI sintético. Resultado remoto será registrado
+após publicação; adicionar o workflow não comprova sua execução.
+
+Não houve chamada de modelo, autenticação real nem reprodução na máquina da
+outra pessoa. Windows nativo não foi qualificado nesta entrega. A retomada exige
+CLI compatível, transcript e autenticação existentes; overrides podem bloquear
+hooks. IDs nunca salvos exigem uma seleção pelo Histórico. Publicar no GitHub
+não atualiza binários nem reinicia servidores já instalados.

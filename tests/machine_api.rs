@@ -114,6 +114,14 @@ exec "$TEST_REMOTE_MERCURY" "$@"
             )
             .env("HOME", &self.root)
             .env("XDG_CONFIG_HOME", self.root.join("config"))
+            .env(
+                "CLAUDE_CONFIG_DIR",
+                (self.root.join("config")).join("test-agent-homes/claude"),
+            )
+            .env(
+                "CODEX_HOME",
+                (self.root.join("config")).join("test-agent-homes/codex"),
+            )
             .env("XDG_STATE_HOME", self.root.join("state"))
             .env("XDG_RUNTIME_DIR", &self.root)
             .env("TEST_ROOT", &self.root)

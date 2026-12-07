@@ -122,6 +122,10 @@ pub(crate) fn remove_legacy_pi_extension_from_omp_dir(dir: &Path) -> io::Result<
 }
 
 pub(crate) fn install_claude() -> io::Result<ClaudeInstallPaths> {
+    install_claude_hooks(true)
+}
+
+pub(super) fn install_claude_hooks(with_statusline: bool) -> io::Result<ClaudeInstallPaths> {
     let dir = claude_dir()?;
     check_config_targets(&dir, &["settings.json"])?;
     if !dir.is_dir() {
@@ -152,7 +156,7 @@ pub(crate) fn install_claude() -> io::Result<ClaudeInstallPaths> {
     }
 
     let statusline_installed =
-        super::statusline::install(&settings_path, &std::env::current_exe()?)?;
+        with_statusline && super::statusline::install(&settings_path, &std::env::current_exe()?)?;
 
     Ok(ClaudeInstallPaths {
         hook_path,

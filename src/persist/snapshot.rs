@@ -106,6 +106,8 @@ pub struct PaneSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub managed_agent_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_known_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<PaneAgentSessionSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_resume: Option<PaneAgentResumeSnapshot>,
@@ -385,6 +387,9 @@ fn capture_tab(
                 label,
                 agent_name,
                 managed_agent_kind,
+                last_known_agent: terminal
+                    .and_then(|t| t.effective_known_agent().or(t.last_known_agent_for_restore))
+                    .map(|agent| crate::detect::agent_label(agent).to_owned()),
                 agent_session,
                 agent_resume,
                 launch_argv,
@@ -731,6 +736,7 @@ mod tests {
                 label: None,
                 agent_name: None,
                 managed_agent_kind: None,
+                last_known_agent: None,
                 agent_session: None,
                 agent_resume: None,
                 launch_argv: None,
@@ -743,6 +749,7 @@ mod tests {
                 label: Some("website".into()),
                 agent_name: None,
                 managed_agent_kind: None,
+                last_known_agent: None,
                 agent_session: None,
                 agent_resume: None,
                 launch_argv: None,
@@ -1290,6 +1297,33 @@ mod tests {
     }
 
     #[test]
+    fn capture_keeps_agent_evidence_without_inventing_a_session_id() {
+        let mut state = state_with_workspaces(&["one"]);
+        state.ensure_test_terminals();
+        let root = state.workspaces[0].tabs[0].root_pane;
+        let id = state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        state
+            .terminals
+            .get_mut(&id)
+            .unwrap()
+            .last_known_agent_for_restore = Some(crate::detect::Agent::Codex);
+        let snapshot = capture_from_state(&state);
+        let pane = &snapshot.workspaces[0].tabs[0].panes[&root.raw()];
+        assert_eq!(pane.last_known_agent.as_deref(), Some("codex"));
+        assert!(pane.agent_session.is_none());
+        let encoded = serde_json::to_string(&snapshot).unwrap();
+        let decoded: SessionSnapshot = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            decoded.workspaces[0].tabs[0].panes[&root.raw()]
+                .last_known_agent
+                .as_deref(),
+            Some("codex")
+        );
+    }
+
+    #[test]
     fn capture_contract_tracks_hook_authority_agent_session() {
         let mut state = state_with_workspaces(&["one"]);
         let session_path = test_session_path("pi-session.jsonl");
@@ -1429,6 +1463,7 @@ mod tests {
                 label: None,
                 agent_name: None,
                 managed_agent_kind: None,
+                last_known_agent: None,
                 agent_session: None,
                 agent_resume: None,
                 launch_argv: None,
@@ -1443,6 +1478,7 @@ mod tests {
                 label: None,
                 agent_name: None,
                 managed_agent_kind: None,
+                last_known_agent: None,
                 agent_session: None,
                 agent_resume: None,
                 launch_argv: None,

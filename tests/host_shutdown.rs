@@ -128,6 +128,8 @@ async fn host_shutdown_saves_layout_before_releasing_delay_lock() {
         Command::new(env!("CARGO_BIN_EXE_mercury"))
             .args(["--session", "shutdown", "server"])
             .env("XDG_CONFIG_HOME", &base)
+            .env("CLAUDE_CONFIG_DIR", (base).join("test-agent-homes/claude"))
+            .env("CODEX_HOME", (base).join("test-agent-homes/codex"))
             .env("XDG_STATE_HOME", &base)
             .env("XDG_RUNTIME_DIR", &base)
             .env("XDG_DATA_HOME", base.join("data"))

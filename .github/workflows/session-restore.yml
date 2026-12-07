@@ -1,0 +1,37 @@
+name: Automatic conversation restore
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  session-restore:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install repository Rust toolchain
+        run: rustup show active-toolchain
+      - name: Install Zig 0.16.0 in runner temporary directory
+        shell: bash
+        run: |
+          case "$(uname -s)" in Darwin) zig_os=macos;; Linux) zig_os=linux;; *) exit 1;; esac
+          case "$(uname -m)" in arm64|aarch64) zig_arch=aarch64;; x86_64) zig_arch=x86_64;; *) exit 1;; esac
+          zig_folder="zig-${zig_arch}-${zig_os}-0.16.0"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/zig.tar.xz" "https://ziglang.org/download/0.16.0/${zig_folder}.tar.xz"
+          tar -xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "ZIG=$RUNNER_TEMP/$zig_folder/zig" >> "$GITHUB_ENV"
+          echo "ZIG_GLOBAL_CACHE_DIR=$RUNNER_TEMP/zig-cache" >> "$GITHUB_ENV"
+      - name: Test setup, repair and opt-outs in isolated homes
+        run: cargo test -p mercury --bin mercury session_restore --locked -- --test-threads=1
+      - name: Test missing-session warning and usable shell
+        run: |
+          cargo test -p mercury --bin mercury missing_session_warning --locked -- --test-threads=1
+          cargo test -p mercury --bin mercury missing_conversation_warning --locked -- --test-threads=1
+          cargo test -p mercury --bin mercury resume_agents_on_restore_defaults --locked -- --test-threads=1
+      - name: Test real hook, persisted identity and cold process restart
+        run: cargo test -p mercury --test history_open automatic_hooks_capture_id_and_cold_restart_resumes_without_history_selection --locked -- --nocapture

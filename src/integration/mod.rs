@@ -7,6 +7,7 @@ mod env;
 mod file_ops;
 mod opencode_config;
 mod registry;
+pub(crate) mod session_restore;
 mod statusline;
 mod targets;
 mod types;

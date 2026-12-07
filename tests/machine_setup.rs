@@ -159,6 +159,14 @@ fn setup_options(
     );
     command.env("HOME", &root);
     command.env("XDG_CONFIG_HOME", root.join("config"));
+    command.env(
+        "CLAUDE_CONFIG_DIR",
+        (root.join("config")).join("test-agent-homes/claude"),
+    );
+    command.env(
+        "CODEX_HOME",
+        (root.join("config")).join("test-agent-homes/codex"),
+    );
     command.env("XDG_STATE_HOME", root.join("state"));
     command.env("XDG_RUNTIME_DIR", &root);
     command.env("FAKE_ROOT", &root);
@@ -303,6 +311,14 @@ fn machine_add_accepts_help_argument_order() {
     command.env("PATH", root.join("no-executables"));
     command.env("HOME", &root);
     command.env("XDG_CONFIG_HOME", root.join("config"));
+    command.env(
+        "CLAUDE_CONFIG_DIR",
+        (root.join("config")).join("test-agent-homes/claude"),
+    );
+    command.env(
+        "CODEX_HOME",
+        (root.join("config")).join("test-agent-homes/codex"),
+    );
     command.env("XDG_STATE_HOME", root.join("state"));
     command.env("XDG_RUNTIME_DIR", &root);
     for name in [

@@ -121,6 +121,11 @@ fn spawn_server_with_path(
     cmd.arg("server");
     cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("MERCURY_SOCKET_PATH", api_socket_path);
@@ -161,6 +166,11 @@ fn spawn_client_process(
     cmd.env("MERCURY_DISABLE_SOUND", "1");
     cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("MERCURY_SOCKET_PATH", api_socket_path);
     cmd.env_remove("MERCURY_CLIENT_SOCKET_PATH");

@@ -485,6 +485,15 @@ pub(crate) fn integration_status_at(
         state = super::IntegrationStatusKind::Outdated;
     }
 
+    if matches!(
+        target,
+        crate::api::schema::IntegrationTarget::Claude
+            | crate::api::schema::IntegrationTarget::Codex
+    ) && state == super::IntegrationStatusKind::Current
+        && !super::session_restore::registration_current(target, &path)
+    {
+        state = super::IntegrationStatusKind::Outdated;
+    }
     super::IntegrationStatus {
         target,
         path,

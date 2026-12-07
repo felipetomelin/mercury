@@ -108,6 +108,11 @@ fn spawn_server(
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("MERCURY_SOCKET_PATH", api_socket_path);
@@ -153,6 +158,11 @@ fn spawn_mercury_auto(
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     // No subcommand → auto-detect launch.
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("MERCURY_SOCKET_PATH", api_socket_path);
     cmd.env_remove("MERCURY_CLIENT_SOCKET_PATH");
@@ -260,6 +270,11 @@ fn session_attach_without_terminal_leaves_no_session() {
         command
             .args(args)
             .env("XDG_CONFIG_HOME", &config_home)
+            .env(
+                "CLAUDE_CONFIG_DIR",
+                (config_home).join("test-agent-homes/claude"),
+            )
+            .env("CODEX_HOME", (config_home).join("test-agent-homes/codex"))
             .env("XDG_RUNTIME_DIR", &runtime_dir)
             .env_remove("MERCURY_CONFIG_PATH")
             .env_remove("MERCURY_ENV")
@@ -603,6 +618,11 @@ fn auto_detect_default_socket_path_from_config_dir() {
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("SHELL", "/bin/sh");
@@ -712,6 +732,11 @@ fn auto_detect_respects_nested_guard_before_auto_attach() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
         .env("XDG_CONFIG_HOME", &config_home)
+        .env(
+            "CLAUDE_CONFIG_DIR",
+            (config_home).join("test-agent-homes/claude"),
+        )
+        .env("CODEX_HOME", (config_home).join("test-agent-homes/codex"))
         .env("XDG_RUNTIME_DIR", &runtime_dir)
         .env("MERCURY_SOCKET_PATH", &api_socket)
         .env_remove("MERCURY_CLIENT_SOCKET_PATH")

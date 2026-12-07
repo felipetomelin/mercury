@@ -129,6 +129,11 @@ fn spawn_server(
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("MERCURY_SOCKET_PATH", api_socket_path);
@@ -262,6 +267,11 @@ fn learn_socket_inspects_redacted_change_and_undoes_exact_fixture_bytes() {
     let cli = std::process::Command::new(env!("CARGO_BIN_EXE_mercury"))
         .args(["learn", "list", "--json"])
         .env("XDG_CONFIG_HOME", &config_home)
+        .env(
+            "CLAUDE_CONFIG_DIR",
+            (config_home).join("test-agent-homes/claude"),
+        )
+        .env("CODEX_HOME", (config_home).join("test-agent-homes/codex"))
         .env("MERCURY_SOCKET_PATH", &api_socket)
         .output()
         .unwrap();
@@ -304,6 +314,11 @@ fn learn_socket_inspects_redacted_change_and_undoes_exact_fixture_bytes() {
     let cli_undo = std::process::Command::new(env!("CARGO_BIN_EXE_mercury"))
         .args(["learn", "undo", &second.id, "--json"])
         .env("XDG_CONFIG_HOME", &config_home)
+        .env(
+            "CLAUDE_CONFIG_DIR",
+            (config_home).join("test-agent-homes/claude"),
+        )
+        .env("CODEX_HOME", (config_home).join("test-agent-homes/codex"))
         .env("MERCURY_SOCKET_PATH", &api_socket)
         .output()
         .unwrap();
@@ -539,6 +554,11 @@ fn duplicate_server_start_fails_gracefully() {
     let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_mercury"));
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", &config_home);
+    cmd.env(
+        "CLAUDE_CONFIG_DIR",
+        (config_home).join("test-agent-homes/claude"),
+    );
+    cmd.env("CODEX_HOME", (config_home).join("test-agent-homes/codex"));
     cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
     cmd.env("XDG_DATA_HOME", runtime_dir.join("data"));
     cmd.env("MERCURY_SOCKET_PATH", &api_socket);
