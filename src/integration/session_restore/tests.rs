@@ -121,11 +121,13 @@ fn invalid_user_configuration_and_unmanaged_asset_are_not_overwritten() {
     fs::write(&hook, "user-owned script").unwrap();
     assert!(prepare(IntegrationTarget::Codex).is_err());
     assert_eq!(fs::read_to_string(&hook).unwrap(), "user-owned script");
-    fs::write(root.join("config.toml"), "[invalid").unwrap();
-    assert!(prepare(IntegrationTarget::Codex).is_err());
+    let invalid = "private_setting = \"fixture-private-value";
+    fs::write(root.join("config.toml"), invalid).unwrap();
+    let error = prepare(IntegrationTarget::Codex).unwrap_err();
+    assert!(!error.to_string().contains("fixture-private-value"));
     assert_eq!(
         fs::read_to_string(root.join("config.toml")).unwrap(),
-        "[invalid"
+        invalid
     );
 }
 #[cfg(unix)]

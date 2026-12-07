@@ -15,7 +15,9 @@ snapshot/restauração, aviso renderizado, isolamento dos testes e CI.
   Opções de sessão falsas evitam a preparação no boot.
 - Assets não gerenciados, symlinks de assets e hardlinks inseguros são recusados.
   Configurações usam o escritor protegido existente. Diagnóstico remove controles
-  e limita tamanho. Não há nova dependência ou execução de modelo na preparação.
+  e limita tamanho. Erro TOML não expõe trechos da configuração no diagnóstico
+  nem no log; teste usa conteúdo privado sintético para verificar a redação.
+  Não há nova dependência ou execução de modelo na preparação.
 - Último agente é evidência opcional; não se inventa ID ou escolhe transcript.
   Warning não bloqueia o shell; apenas o aviso de ID ausente é limpo no binding.
 - Homes temporários isolam os testes de integração das configurações pessoais.

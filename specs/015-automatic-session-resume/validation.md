@@ -14,6 +14,7 @@ MERCURY_ENV, MERCURY_SOCKET_PATH e MERCURY_BIN_PATH herdados.
 | Todos os 17 alvos de integração do Mercury | 157 PASS, zero falhas |
 | Bibliotecas do workspace e doctests, excluindo binário Mercury | 311 PASS, 2 ignorados |
 | Preparação/reparo/opt-outs, revisão final | 5 PASS |
+| Diagnóstico TOML sem conteúdo privado, ajuste final | 5 PASS; Clippy/build/fmt PASS |
 | Memória/Knowledge após correção dos CLIs sintéticos, paralelos | 135 PASS |
 | Manutenção Python e arquitetura | 80 PASS |
 | `cargo clippy -p mercury --all-targets --locked --offline -- -D warnings` | PASS |
@@ -65,13 +66,29 @@ reattach e handoff.
 
 ## Gates e limites
 
-Revisão local consolidada em review.md: nenhum bloqueador identificado.
+Gate local: PASS. Revisão consolidada em review.md: nenhum bloqueador identificado.
 SonarQube/Veracode/Wiz/cobertura quantitativa dispensados e não executados,
 conforme CLAUDE.md/constituição, decisão de 2026-10-29. Não equivalem a PASS.
 
 CI adicionado: `.github/workflows/session-restore.yml`, contratos em Linux/macOS
-incluindo o reinício real com CLI sintético. Resultado remoto será registrado
-após publicação; adicionar o workflow não comprova sua execução.
+incluindo o reinício real com CLI sintético.
+
+Evidência remota observada após publicação:
+
+- Retomada em Linux no código de produção 5f440ed: PASS, incluindo preparação,
+  avisos e hook → snapshot → reinício → mesmo ID, em runner novo (7m8s).
+  [Job Linux](https://github.com/felipetomelin/mercury/actions/runs/47879301517/job/146839392204).
+- Memória/Knowledge em Linux no commit corrigido 6573f33: PASS (56s).
+  [Job Linux](https://github.com/felipetomelin/mercury/actions/runs/47880342632/job/146843055502).
+- Retomada em Linux novamente no commit 6573f33: PASS, incluindo reinício real.
+  [Job Linux](https://github.com/felipetomelin/mercury/actions/runs/47880342786/job/146843057445).
+- Jobs macOS do commit 6573f33 em execução; não são declarados PASS antes de
+  concluírem.
+
+O ajuste posterior do diagnóstico TOML substitui o erro detalhado do parser por
+mensagem fixa, preservando o arquivo e evitando conteúdo privado no log/UI.
+As 5 verificações de preparação passaram novamente com marcador privado sintético;
+Clippy global, build do workspace e formatação passaram após esse ajuste.
 
 Não houve chamada de modelo, autenticação real nem reprodução na máquina da
 outra pessoa. Windows nativo não foi qualificado nesta entrega. A retomada exige

@@ -114,8 +114,8 @@ fn prepare(target: IntegrationTarget) -> io::Result<bool> {
     if target == IntegrationTarget::Codex {
         match fs::read_to_string(root.join("config.toml")) {
             Ok(content) => {
-                toml::from_str::<toml::Value>(&content).map_err(|error| {
-                    io::Error::other(format!("invalid Codex config.toml: {error}"))
+                toml::from_str::<toml::Value>(&content).map_err(|_| {
+                    io::Error::other("invalid Codex config.toml; repair TOML before retrying")
                 })?;
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
