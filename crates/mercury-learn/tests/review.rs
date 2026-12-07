@@ -56,7 +56,7 @@ async fn one_claim_survives_restart_and_one_review_remains_reversible() {
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nprintf x >> '{}'\nprintf '%s\\n' '{quoted_response}'\n",
+            "#!/bin/sh\ncat >/dev/null\nprintf x >> '{}'\nprintf '%s\\n' '{quoted_response}'\n",
             invocations.display()
         ),
     )

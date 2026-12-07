@@ -16,6 +16,7 @@ MERCURY_ENV, MERCURY_SOCKET_PATH e MERCURY_BIN_PATH herdados.
 | Preparação/reparo/opt-outs, revisão final | 5 PASS |
 | Diagnóstico TOML sem conteúdo privado, ajuste final | 5 PASS; Clippy/build/fmt PASS |
 | Memória/Knowledge após correção dos CLIs sintéticos, paralelos | 135 PASS |
+| Repetições paralelas de reviewer/pipeline/review após correção completa | 3 × 14 PASS |
 | Manutenção Python e arquitetura | 80 PASS |
 | `cargo clippy -p mercury --all-targets --locked --offline -- -D warnings` | PASS |
 | `cargo build --workspace --locked --offline` | PASS |
@@ -63,6 +64,11 @@ reattach e handoff.
   drenar stdin e preserva as mesmas asserções. O alvo `reviewer` passou 5/5
   localmente em execução paralela após a correção; a suíte completa Learn/Knowledge
   passou 135/135, com Clippy do crate e formatação PASS. Esse run inicial não é PASS.
+- O run 47882352597 voltou a expor `Reviewer(Io(BrokenPipe))` no teste
+  `completed_fixture_session_applies_and_undoes_exact_original_bytes`. A varredura
+  dos fixtures Learn encontrou o mesmo padrão em pipeline.rs e review.rs; ambos
+  também passam a consumir stdin antes de responder. A correção é de protocolo
+  dos simuladores, preserva as asserções e não ignora erros do revisor real.
 
 ## Gates e limites
 

@@ -87,7 +87,9 @@ impl Fixture {
             }]}
         });
         let quoted_response = response.to_string().replace('\'', "'\\''");
-        let body = format!("#!/bin/sh\n{before_result}\nprintf '%s\\n' '{quoted_response}'\n");
+        let body = format!(
+            "#!/bin/sh\ncat >/dev/null\n{before_result}\nprintf '%s\\n' '{quoted_response}'\n"
+        );
         fs::write(&self.script, body).unwrap();
         fs::set_permissions(&self.script, fs::Permissions::from_mode(0o700)).unwrap();
         ClaudeReviewer::new(ReviewerConfig {

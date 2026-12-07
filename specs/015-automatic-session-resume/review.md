@@ -30,6 +30,9 @@ snapshot/restauração, aviso renderizado, isolamento dos testes e CI.
   excessiva, evitando corrida com a escrita assíncrona. As verificações de custo,
   alvo e limite de saída permanecem; erros inesperados passam a ser impressos.
   Revisão complementar restrita ao harness, sem alteração do revisor de produção.
+- Uma repetição Linux confirmou `Reviewer(Io(BrokenPipe))` em outro fixture do
+  pipeline. A mesma correção foi aplicada aos helpers restantes em pipeline.rs e
+  review.rs; todos os simuladores Learn que respondem agora consomem o prompt.
 
 ## Segurança e limites
 
