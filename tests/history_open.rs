@@ -154,6 +154,20 @@ impl Fixture {
 
         let mock_bin = self.root.join("bin");
         fs::create_dir(&mock_bin).unwrap();
+        // Keep real agent CLIs outside PATH while retaining the host's Python
+        // transport even when it lives in Homebrew rather than /usr/bin.
+        if let Some(python) = std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("python3"))
+                .find(|candidate| {
+                    candidate.is_file()
+                        && fs::metadata(candidate)
+                            .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+                })
+        }) {
+            std::os::unix::fs::symlink(fs::canonicalize(python).unwrap(), mock_bin.join("python3"))
+                .unwrap();
+        }
         let mock_codex = mock_bin.join("codex");
         fs::write(
             &mock_codex,
@@ -658,6 +672,13 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tok
 fn automatic_hooks_capture_id_and_cold_restart_resumes_without_history_selection() {
     let mut fixture = Fixture::new();
     fixture.start();
+    // The API listener binds before automatic integration setup. A handled
+    // application request is the readiness barrier, not socket existence.
+    let created = request(
+        &fixture.socket(),
+        json!({"id":"create","method":"workspace.create","params":{"cwd":fixture.root.join("project"),"focus":true}}),
+    );
+    assert_eq!(created["result"]["type"], "workspace_created");
     let hook = fixture.root.join("codex/mercury-agent-state.sh");
     assert!(
         hook.is_file(),
@@ -668,11 +689,6 @@ fn automatic_hooks_capture_id_and_cold_restart_resumes_without_history_selection
     assert!(registrations["hooks"]["SessionStart"]
         .as_array()
         .is_some_and(|v| !v.is_empty()));
-    let created = request(
-        &fixture.socket(),
-        json!({"id":"create","method":"workspace.create","params":{"cwd":fixture.root.join("project"),"focus":true}}),
-    );
-    assert_eq!(created["result"]["type"], "workspace_created");
     let mut command = Command::new("/bin/sh");
     command
         .arg(&hook)

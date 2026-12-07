@@ -17,6 +17,7 @@ MERCURY_ENV, MERCURY_SOCKET_PATH e MERCURY_BIN_PATH herdados.
 | Diagnóstico TOML sem conteúdo privado, ajuste final | 5 PASS; Clippy/build/fmt PASS |
 | Memória/Knowledge após correção dos CLIs sintéticos, paralelos | 135 PASS |
 | Repetições paralelas de reviewer/pipeline/review após correção completa | 3 × 14 PASS |
+| Histórico após barreira de boot e Python portátil | 11 PASS; Clippy/fmt PASS |
 | Manutenção Python e arquitetura | 80 PASS |
 | `cargo clippy -p mercury --all-targets --locked --offline -- -D warnings` | PASS |
 | `cargo build --workspace --locked --offline` | PASS |
@@ -69,6 +70,12 @@ reattach e handoff.
   dos fixtures Learn encontrou o mesmo padrão em pipeline.rs e review.rs; ambos
   também passam a consumir stdin antes de responder. A correção é de protocolo
   dos simuladores, preserva as asserções e não ignora erros do revisor real.
+- O job macOS do run 47880342786 passou preparação/avisos e falhou ao consultar
+  o hook antes do primeiro request da aplicação no smoke. O listener já pode
+  aceitar conexão durante a preparação: o teste agora usa a resposta de
+  workspace.create como barreira de boot. O fixture também expõe o Python do
+  PATH do host no bin temporário, sem depender de /usr/bin/python3. Esse job
+  inicial não é PASS; a correção não muda o bootstrap de produção.
 
 ## Gates e limites
 
@@ -88,8 +95,12 @@ Evidência remota observada após publicação:
   [Job Linux](https://github.com/felipetomelin/mercury/actions/runs/47880342632/job/146843055502).
 - Retomada em Linux novamente no commit 6573f33: PASS, incluindo reinício real.
   [Job Linux](https://github.com/felipetomelin/mercury/actions/runs/47880342786/job/146843057445).
-- Jobs macOS do commit 6573f33 em execução; não são declarados PASS antes de
-  concluírem.
+- O job macOS de retomada do commit 6573f33 falhou no harness, conforme registro
+  acima. Após corrigir a barreira de boot e o transporte do fixture, os 11 testes
+  do Histórico passaram localmente novamente, com Clippy global/fmt PASS.
+- Memória/Knowledge em Linux após completar a correção dos fixtures (b1dfce4):
+  PASS. [Job Linux](https://github.com/felipetomelin/mercury/actions/runs/47883051785/job/146852650949).
+  Nova qualificação remota macOS/retomada em acompanhamento.
 
 O ajuste posterior do diagnóstico TOML substitui o erro detalhado do parser por
 mensagem fixa, preservando o arquivo e evitando conteúdo privado no log/UI.

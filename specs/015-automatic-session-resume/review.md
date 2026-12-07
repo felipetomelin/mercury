@@ -25,6 +25,10 @@ snapshot/restauração, aviso renderizado, isolamento dos testes e CI.
   do wait no macOS e espera conexão aceita, não existência de socket obsoleto.
 - Teste do Histórico espera a linha do resultado antes de confirmar abertura,
   evitando confundir texto digitado com resultado assíncrono disponível.
+- O smoke de cold restart espera uma resposta da aplicação antes de consultar
+  os hooks: o listener API é adquirido antes da preparação e não garante boot
+  concluído. O fixture expõe apenas o Python do PATH do host no bin temporário,
+  sem presumir /usr/bin/python3 ou disponibilizar CLIs reais de agentes.
 - CI Linux expôs fixtures do revisor Learn que imprimiam e encerravam sem
   consumir stdin. O simulador agora drena a entrada antes da resposta/saída
   excessiva, evitando corrida com a escrita assíncrona. As verificações de custo,
