@@ -1695,6 +1695,44 @@
           ],
           "type": "object"
         },
+        "AttachmentStageParams": {
+          "additionalProperties": false,
+          "description": "`attachment.stage`: stages one image of a message in the private staging\ndirectory shared with clipboard-image paste (24 h retention) and returns the\ntext to paste into the agent prompt.\n\nLimits: 16 MiB per image, 20 attachments per `message_id`. The type is\ndetected from the bytes; `name` only seeds a sanitized file name.",
+          "properties": {
+            "agent": {
+              "description": "Agent name selecting the `[attachments.agents.<name>]` paste options.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "data_base64": {
+              "description": "Standard base64 of the file bytes.",
+              "type": "string"
+            },
+            "message_id": {
+              "description": "Groups attachments of one message (the 20-file limit applies per id).\nASCII letters, digits and `_`, at most 64 characters.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Client-side file name, used only as a hint for the staged file name.",
+              "type": "string"
+            },
+            "workspace_id": {
+              "description": "Workspace whose root the pasted path is made relative to. When absent\nthe path is pasted absolute.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "message_id",
+            "name",
+            "data_base64"
+          ],
+          "type": "object"
+        },
         "CatchUp": {
           "enum": [
             "skip",
@@ -5814,6 +5852,22 @@
         {
           "properties": {
             "method": {
+              "const": "attachment.stage",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AttachmentStageParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "agent.list",
               "type": "string"
             },
@@ -7761,6 +7815,44 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "AttachmentInfo": {
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "file_name": {
+              "type": "string"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "paste_text": {
+              "description": "Exactly what to insert into the prompt, formatted per `[attachments]`.",
+              "type": "string"
+            },
+            "path": {
+              "description": "Absolute path of the staged file.",
+              "type": "string"
+            },
+            "staged_in_message": {
+              "description": "Attachments of this message staged so far, including this one.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "path",
+            "file_name",
+            "media_type",
+            "bytes",
+            "staged_in_message",
+            "paste_text"
+          ],
+          "type": "object"
         },
         "CatchUp": {
           "enum": [
@@ -11463,6 +11555,22 @@
               "required": [
                 "type",
                 "route"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "attachment": {
+                  "$ref": "#/schemas/success_response/$defs/AttachmentInfo"
+                },
+                "type": {
+                  "const": "attachment_staged",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "attachment"
               ],
               "type": "object"
             },

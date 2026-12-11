@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 mod agent_view;
 mod agents;
+mod attachments;
 mod cron;
 mod env;
 mod integrations;
@@ -1464,6 +1465,9 @@ impl App {
             Method::UsageSnapshot(_) => return self.handle_usage_snapshot(request.id),
             Method::UsageReportStatusline(params) => {
                 return self.handle_usage_report_statusline(request.id, params);
+            }
+            Method::AttachmentStage(params) => {
+                return self.handle_attachment_stage(request.id, params);
             }
             Method::RoutePreview(params) => {
                 return self.handle_route_preview(request.id, params, None)

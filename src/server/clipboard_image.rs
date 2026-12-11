@@ -17,17 +17,28 @@ pub(crate) fn stage(
 ) -> io::Result<StagedClipboardImage> {
     let extension = sanitize_extension(extension);
     let dir = ensure_staging_dir()?;
-    cleanup_stale(&dir);
+    cleanup_stale(&dir, SystemTime::now());
+    write_unique(
+        &dir,
+        &format!("client-{client_id}-clipboard"),
+        extension,
+        data,
+    )
+}
 
+fn write_unique(
+    dir: &Path,
+    label: &str,
+    extension: &str,
+    data: &[u8],
+) -> io::Result<StagedClipboardImage> {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
 
     for attempt in 0..100 {
-        let path = dir.join(format!(
-            "client-{client_id}-clipboard-{unique}-{attempt}.{extension}"
-        ));
+        let path = dir.join(format!("{label}-{unique}-{attempt}.{extension}"));
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         restrict_file_options(&mut options);
@@ -47,6 +58,163 @@ pub(crate) fn stage(
         io::ErrorKind::AlreadyExists,
         "failed to allocate unique clipboard image staging path",
     ))
+}
+
+/// Maximum size of one staged image: the same limit as `ClientMessage::ClipboardImage`.
+pub(crate) const MAX_STAGED_IMAGE_BYTES: usize = crate::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD;
+/// Maximum number of attachments staged under one message id.
+pub(crate) const MAX_STAGED_ATTACHMENTS_PER_MESSAGE: usize = 20;
+const MAX_STEM_CHARS: usize = 64;
+
+#[derive(Debug)]
+pub(crate) enum AttachmentError {
+    TooLarge { bytes: usize, max: usize },
+    UnsupportedType,
+    TooManyInMessage { max: usize },
+    InvalidMessageId,
+    Io(io::Error),
+}
+
+#[derive(Debug)]
+pub(crate) struct StagedAttachment {
+    pub(crate) path: PathBuf,
+    /// Sanitized name the file was stored under (inside the private staging dir).
+    pub(crate) file_name: String,
+    pub(crate) media_type: &'static str,
+    pub(crate) bytes: usize,
+    /// How many attachments of this message are staged, including this one.
+    pub(crate) staged_in_message: usize,
+}
+
+/// Stages one attachment of `message_id` in the shared private staging dir.
+/// Type and size come from the bytes; the caller's `name` only seeds a
+/// sanitized file name.
+pub(crate) fn stage_attachment(
+    message_id: &str,
+    name: &str,
+    data: &[u8],
+) -> Result<StagedAttachment, AttachmentError> {
+    let dir = ensure_staging_dir().map_err(AttachmentError::Io)?;
+    stage_attachment_in(&dir, SystemTime::now(), message_id, name, data)
+}
+
+fn stage_attachment_in(
+    dir: &Path,
+    now: SystemTime,
+    message_id: &str,
+    name: &str,
+    data: &[u8],
+) -> Result<StagedAttachment, AttachmentError> {
+    if message_id.is_empty()
+        || message_id.len() > 64
+        || !message_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(AttachmentError::InvalidMessageId);
+    }
+    if data.len() > MAX_STAGED_IMAGE_BYTES {
+        return Err(AttachmentError::TooLarge {
+            bytes: data.len(),
+            max: MAX_STAGED_IMAGE_BYTES,
+        });
+    }
+    let (extension, media_type) =
+        detect_image_type(data).ok_or(AttachmentError::UnsupportedType)?;
+    cleanup_stale(dir, now);
+    let message_prefix = format!("api-{message_id}-");
+    let existing = fs::read_dir(dir)
+        .map_err(AttachmentError::Io)?
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&message_prefix)
+        })
+        .count();
+    if existing >= MAX_STAGED_ATTACHMENTS_PER_MESSAGE {
+        return Err(AttachmentError::TooManyInMessage {
+            max: MAX_STAGED_ATTACHMENTS_PER_MESSAGE,
+        });
+    }
+    let stem = sanitize_file_stem(name);
+    let staged = write_unique(
+        dir,
+        &format!("api-{message_id}"),
+        &format!("{stem}.{extension}"),
+        data,
+    )
+    .map_err(AttachmentError::Io)?;
+    let file_name = staged
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(StagedAttachment {
+        path: staged.path,
+        file_name,
+        media_type,
+        bytes: data.len(),
+        staged_in_message: existing + 1,
+    })
+}
+
+/// Image type from magic bytes only; the declared extension is never trusted.
+fn detect_image_type(data: &[u8]) -> Option<(&'static str, &'static str)> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(("png", "image/png"))
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some(("jpg", "image/jpeg"))
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some(("gif", "image/gif"))
+    } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        Some(("webp", "image/webp"))
+    } else if data.len() >= 26 && data.starts_with(b"BM") {
+        Some(("bmp", "image/bmp"))
+    } else {
+        None
+    }
+}
+
+/// A safe file stem from an untrusted name: no directories, no reserved
+/// characters, no Windows device names, never empty.
+fn sanitize_file_stem(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let base = base
+        .rsplit_once('.')
+        .map_or(base, |(stem, _extension)| stem);
+    let mut stem: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric()
+                || matches!(c, '-' | '_' | '.')
+                || (!c.is_ascii() && c.is_alphabetic())
+            {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(MAX_STEM_CHARS)
+        .collect();
+    stem = stem.trim_matches(|c| matches!(c, '.' | '_')).to_string();
+    if stem.is_empty() {
+        return "attachment".into();
+    }
+    let device = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((device.starts_with("COM") || device.starts_with("LPT"))
+            && device.len() == 4
+            && device.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        stem.insert(0, '_');
+    }
+    stem
 }
 
 pub(crate) fn remove_files(paths: Vec<PathBuf>) {
@@ -115,7 +283,7 @@ fn restrict_dir_permissions(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn cleanup_stale(dir: &Path) {
+fn cleanup_stale(dir: &Path, now: SystemTime) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -127,7 +295,7 @@ fn cleanup_stale(dir: &Path) {
         let Ok(modified) = metadata.modified() else {
             continue;
         };
-        if modified.elapsed().unwrap_or_default() > STAGED_CLIPBOARD_IMAGE_MAX_AGE {
+        if now.duration_since(modified).unwrap_or_default() > STAGED_CLIPBOARD_IMAGE_MAX_AGE {
             let _ = fs::remove_file(path);
         }
     }
@@ -137,11 +305,220 @@ fn cleanup_stale(dir: &Path) {
 mod tests {
     use super::*;
 
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mercury-attach-test-{name}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        restrict_dir_permissions(&dir).unwrap();
+        dir
+    }
+
+    fn stage_png(
+        dir: &Path,
+        message: &str,
+        name: &str,
+    ) -> Result<StagedAttachment, AttachmentError> {
+        stage_attachment_in(dir, SystemTime::now(), message, name, PNG)
+    }
+
     #[test]
     fn sanitize_extension_accepts_known_image_extensions() {
         assert_eq!(sanitize_extension("PNG"), "png");
         assert_eq!(sanitize_extension("jpeg"), "jpg");
         assert_eq!(sanitize_extension("webp"), "webp");
         assert_eq!(sanitize_extension("sh"), "png");
+    }
+
+    #[test]
+    fn type_comes_from_magic_bytes_not_from_the_name() {
+        let dir = test_dir("magic");
+        let staged = stage_png(&dir, "m1", "evil.sh").unwrap();
+        assert_eq!(staged.media_type, "image/png");
+        assert_eq!(staged.path.extension().unwrap(), "png");
+
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10];
+        let staged = stage_attachment_in(&dir, SystemTime::now(), "m1", "x.png", &jpeg).unwrap();
+        assert_eq!(staged.media_type, "image/jpeg");
+        assert_eq!(staged.path.extension().unwrap(), "jpg");
+
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8 ".to_vec();
+        webp.extend_from_slice(&[0; 8]);
+        let staged = stage_attachment_in(&dir, SystemTime::now(), "m1", "x", &webp).unwrap();
+        assert_eq!(staged.media_type, "image/webp");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn non_images_are_refused_even_with_an_image_name() {
+        let dir = test_dir("notimage");
+        for data in [
+            &b"#!/bin/sh\necho hi\n"[..],
+            b"",
+            b"RIFF\0\0\0\0WAVEfmt ",
+            b"<svg onload=x>",
+        ] {
+            let err =
+                stage_attachment_in(&dir, SystemTime::now(), "m1", "photo.png", data).unwrap_err();
+            assert!(matches!(err, AttachmentError::UnsupportedType), "{data:?}");
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn oversized_image_is_refused_with_sizes_and_nothing_is_written() {
+        let dir = test_dir("big");
+        let mut data = PNG.to_vec();
+        data.resize(MAX_STAGED_IMAGE_BYTES + 1, 0);
+        let err = stage_attachment_in(&dir, SystemTime::now(), "m1", "a.png", &data).unwrap_err();
+        match err {
+            AttachmentError::TooLarge { bytes, max } => {
+                assert_eq!(bytes, 16 * 1024 * 1024 + 1);
+                assert_eq!(max, 16 * 1024 * 1024);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        data.truncate(MAX_STAGED_IMAGE_BYTES);
+        assert!(stage_attachment_in(&dir, SystemTime::now(), "m1", "a.png", &data).is_ok());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn at_most_twenty_attachments_per_message_but_other_messages_are_independent() {
+        let dir = test_dir("count");
+        for n in 1..=20 {
+            let staged = stage_png(&dir, "m1", "a.png").unwrap();
+            assert_eq!(staged.staged_in_message, n);
+        }
+        let err = stage_png(&dir, "m1", "a.png").unwrap_err();
+        assert!(matches!(err, AttachmentError::TooManyInMessage { max: 20 }));
+        // `m1` must not match as a prefix of `m10`.
+        assert_eq!(
+            stage_png(&dir, "m10", "a.png").unwrap().staged_in_message,
+            1
+        );
+        assert_eq!(stage_png(&dir, "m2", "a.png").unwrap().staged_in_message, 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invalid_message_ids_are_refused() {
+        let dir = test_dir("msgid");
+        for id in ["", "a-b", "../x", "a/b", "a b", &"x".repeat(65)] {
+            let err = stage_png(&dir, id, "a.png").unwrap_err();
+            assert!(matches!(err, AttachmentError::InvalidMessageId), "{id:?}");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn hostile_names_never_escape_the_staging_dir() {
+        let dir = test_dir("names");
+        for name in [
+            "../../etc/passwd",
+            "..\\..\\Windows\\win.ini",
+            "/abs/path.png",
+            "C:\\x\\y.png",
+            "..",
+            ".",
+            "",
+            "CON",
+            "nul.txt",
+            "COM1.png",
+            "lpt9",
+            "a\nb\0c.png",
+            "con.tar.gz",
+        ] {
+            let staged = stage_png(&dir, "m1", name).unwrap();
+            assert_eq!(staged.path.parent().unwrap(), dir, "{name:?}");
+            let file_name = staged.path.file_name().unwrap().to_str().unwrap();
+            assert!(
+                !file_name.contains(['/', '\\', '\0', '\n', ':']),
+                "{file_name}"
+            );
+            assert!(file_name.ends_with(".png"), "{file_name}");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sanitized_stems_avoid_windows_reserved_names() {
+        assert_eq!(sanitize_file_stem("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_file_stem("C:\\x\\shot 1.PNG"), "shot_1");
+        assert_eq!(sanitize_file_stem(".."), "attachment");
+        assert_eq!(sanitize_file_stem(""), "attachment");
+        assert_eq!(sanitize_file_stem("CON"), "_CON");
+        assert_eq!(sanitize_file_stem("nul.txt"), "_nul");
+        assert_eq!(sanitize_file_stem("Com1.png"), "_Com1");
+        assert_eq!(sanitize_file_stem("lpt9"), "_lpt9");
+        assert_eq!(sanitize_file_stem("com10"), "com10");
+        assert_eq!(sanitize_file_stem("captura é.png"), "captura_é");
+        assert_eq!(sanitize_file_stem(&"a".repeat(500)).len(), MAX_STEM_CHARS);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staged_files_and_dir_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = test_dir("perm");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        restrict_dir_permissions(&dir).unwrap();
+        let staged = stage_png(&dir, "m1", "a.png").unwrap();
+        let file_mode = fs::metadata(&staged.path).unwrap().permissions().mode() & 0o777;
+        let dir_mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!((file_mode, dir_mode), (0o600, 0o700));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cleanup_removes_only_files_older_than_24h_by_injected_clock() {
+        let dir = test_dir("clock");
+        let t0 = SystemTime::now();
+        let old = stage_attachment_in(&dir, t0, "m1", "old.png", PNG).unwrap();
+
+        // Just under 24 h later: still there.
+        let almost = t0 + STAGED_CLIPBOARD_IMAGE_MAX_AGE - Duration::from_secs(60);
+        let fresh = stage_attachment_in(&dir, almost, "m2", "fresh.png", PNG).unwrap();
+        assert!(old.path.exists() && fresh.path.exists());
+        // The files carry real mtimes; make `fresh` 12 h younger than `old`.
+        fs::File::options()
+            .write(true)
+            .open(&fresh.path)
+            .unwrap()
+            .set_modified(t0 + Duration::from_secs(12 * 60 * 60))
+            .unwrap();
+
+        // Past 24 h for the first file only.
+        let later = t0 + STAGED_CLIPBOARD_IMAGE_MAX_AGE + Duration::from_secs(60);
+        let newest = stage_attachment_in(&dir, later, "m3", "new.png", PNG).unwrap();
+        assert!(!old.path.exists(), "24h-old attachment must be removed");
+        assert!(fresh.path.exists(), "file younger than 24h must stay");
+        assert!(newest.path.exists());
+
+        // Removed files free the per-message budget.
+        for _ in 0..20 {
+            stage_attachment_in(&dir, later, "m1", "a.png", PNG).unwrap();
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn clipboard_stage_naming_is_unchanged() {
+        let staged = write_unique(&test_dir("legacy"), "client-7-clipboard", "png", PNG).unwrap();
+        let name = staged.path.file_name().unwrap().to_str().unwrap();
+        assert!(
+            name.starts_with("client-7-clipboard-") && name.ends_with("-0.png"),
+            "{name}"
+        );
+        let _ = fs::remove_dir_all(staged.path.parent().unwrap());
     }
 }
