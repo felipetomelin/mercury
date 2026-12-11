@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod agents;
+pub mod attachments;
 pub mod commands;
 pub mod common;
 pub mod cron;
@@ -21,6 +22,7 @@ pub mod workspaces;
 pub mod worktrees;
 
 pub use agents::*;
+pub use attachments::*;
 pub use commands::*;
 pub use common::*;
 pub use cron::*;
@@ -127,6 +129,8 @@ pub enum Method {
     TabMove(TabMoveParams),
     #[serde(rename = "tab.close")]
     TabClose(TabTarget),
+    #[serde(rename = "attachment.stage")]
+    AttachmentStage(AttachmentStageParams),
     #[serde(rename = "agent.list")]
     AgentList(EmptyParams),
     #[serde(rename = "agent.get")]
