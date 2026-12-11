@@ -64,6 +64,7 @@ pub(crate) enum KeybindAction {
     Usage,
     Crons,
     Learn,
+    Dictate,
     CyclePaneNext,
     CyclePanePrevious,
     LastPane,
@@ -153,6 +154,7 @@ pub(crate) fn resolve_non_indexed_action(
         (&keybinds.usage, KeybindAction::Usage),
         (&keybinds.crons, KeybindAction::Crons),
         (&keybinds.learn, KeybindAction::Learn),
+        (&keybinds.dictate, KeybindAction::Dictate),
         (&keybinds.reload_config, KeybindAction::ReloadConfig),
         (
             &keybinds.open_notification_target,

@@ -6,7 +6,7 @@ use serde::{de, Deserialize, Deserializer, Serialize};
 use super::{
     ActionKeybinds, AttachmentsConfig, BindingConfig, CommandKeybindConfig, IndexedKeybind,
     Keybinds, LearnConfig, SidebarConfig, SoundConfig, TabBarRightEntryConfig, ThemeConfig,
-    UsageConfig, DEFAULT_MOBILE_WIDTH_THRESHOLD, DEFAULT_MOUSE_SCROLL_LINES,
+    UsageConfig, VoiceConfig, DEFAULT_MOBILE_WIDTH_THRESHOLD, DEFAULT_MOUSE_SCROLL_LINES,
     DEFAULT_SCROLLBACK_LIMIT_BYTES,
 };
 
@@ -328,6 +328,7 @@ pub struct Config {
     pub experimental: ExperimentalConfig,
     pub remote: RemoteConfig,
     pub usage: UsageConfig,
+    pub voice: VoiceConfig,
     pub learn: LearnConfig,
     pub attachments: AttachmentsConfig,
     pub knowledge: mercury_knowledge::Config,
@@ -470,6 +471,8 @@ pub struct KeysConfig {
     pub crons: BindingConfig,
     /// Toggle the Learn view. Default: "prefix+shift+u"
     pub learn: BindingConfig,
+    /// Start or stop dictation (needs `[voice] enabled = true`). Default: "prefix+shift+v"
+    pub dictate: BindingConfig,
     /// Optional indexed shortcuts expanded over number keys 1-9.
     pub indexed: IndexedKeysConfig,
     /// Prefix-mode custom command bindings.
@@ -613,6 +616,8 @@ pub(crate) struct KeysConfigOverlay {
     #[serde(skip_serializing_if = "Option::is_none")]
     learn: Option<BindingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    dictate: Option<BindingConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     indexed: Option<IndexedKeysConfig>,
     #[serde(skip_serializing)]
     command: Option<Vec<CommandKeybindConfig>>,
@@ -727,6 +732,7 @@ impl<'de> Deserialize<'de> for KeysConfig {
         apply_field!(usage);
         apply_field!(crons);
         apply_field!(learn);
+        apply_field!(dictate);
         apply_field!(indexed);
         apply_field!(command);
 
@@ -835,6 +841,7 @@ impl KeysConfig {
         copy_effective_action_field!(usage, keybinds.usage);
         copy_effective_action_field!(crons, keybinds.crons);
         copy_effective_action_field!(learn, keybinds.learn);
+        copy_effective_action_field!(dictate, keybinds.dictate);
         copy_user_field!(indexed);
 
         profile
@@ -1207,6 +1214,7 @@ impl Default for KeysConfig {
             usage: BindingConfig::one("prefix+u"),
             crons: BindingConfig::one("prefix+shift+c"),
             learn: BindingConfig::one("prefix+shift+u"),
+            dictate: BindingConfig::one("prefix+shift+v"),
             indexed: IndexedKeysConfig::default(),
             command: Vec::new(),
             user_fields: BTreeSet::new(),
