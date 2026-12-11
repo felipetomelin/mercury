@@ -181,6 +181,7 @@ pub(crate) fn keybind_help_groups(
                 entry(binding_label(&keybinds.usage), "usage view"),
                 entry(binding_label(&keybinds.crons), "crons view"),
                 entry(binding_label(&keybinds.learn), "learn view"),
+                entry(binding_label(&keybinds.dictate), "dictate (start/stop)"),
                 entry(binding_label(&keybinds.focus_pane_left), "focus pane left"),
                 entry(binding_label(&keybinds.focus_pane_down), "focus pane down"),
                 entry(binding_label(&keybinds.focus_pane_up), "focus pane up"),
@@ -283,5 +284,15 @@ mod tests {
         let global = &groups[0].1;
         assert_eq!(global[0].0, "ctrl+space / ctrl+s");
         assert_eq!(global[0].1, "prefix mode");
+    }
+
+    #[test]
+    fn help_lists_the_dictation_shortcut() {
+        let configured = crate::config::Config::default().keybinds();
+        let groups = keybind_help_groups(&configured, &[]);
+        assert!(groups
+            .iter()
+            .flat_map(|(_, entries)| entries)
+            .any(|(key, label)| key == "prefix+shift+v" && label == "dictate (start/stop)"));
     }
 }

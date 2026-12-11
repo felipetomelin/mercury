@@ -13,6 +13,13 @@ pub(super) struct LocalDraftTarget {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DictationId(u64);
 
+impl DictationId {
+    /// Identity shared with the capture/transcription backend.
+    pub(super) fn raw(self) -> u64 {
+        self.0
+    }
+}
+
 #[derive(Default)]
 pub(super) struct VoiceDraft {
     last_id: u64,

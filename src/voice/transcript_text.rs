@@ -41,8 +41,6 @@
 //! `\n`, `\r`, `\t`) it is returned unchanged, so the caller's own validation
 //! still sees exactly what the recognizer produced.
 
-#![allow(dead_code)] // No product call site until dictation is explicitly enabled.
-
 /// Words that are never path/identifier segments.
 const LEAD_IN: &[&str] = &[
     "a",

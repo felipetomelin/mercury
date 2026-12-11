@@ -2236,6 +2236,8 @@ async fn run_client_loop(
                         let mut outcome = shell.tick_selection_autoscroll(now);
                         let usage_refresh = shell.tick_account_usage(now);
                         outcome.actions.extend(usage_refresh.actions);
+                        let dictation = shell.tick_dictation();
+                        outcome.repaint |= dictation.repaint;
                         let history_retry = shell.tick_history_resume(now);
                         outcome.repaint |= history_retry.repaint;
                         outcome.actions.extend(history_retry.actions);
