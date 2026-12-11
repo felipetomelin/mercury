@@ -181,6 +181,8 @@ jobs:
           done
           # the main package lists every platform; verify all five were packed
           test "$(ls dist/felipetomelin-mercury-*.tgz | wc -l)" -ge 2
+      - name: Agent-detection catalog assets (served from this release, sha256 pinned in latest.json)
+        run: python3 scripts/release/manifest.py catalog --dir dist
       - name: SHA256SUMS
         run: python3 scripts/release/manifest.py sums --dir dist
       - name: Release notes
@@ -210,6 +212,7 @@ jobs:
         with:
           subject-path: |
             dist/mercury-*
+            dist/agent-detection-*
             dist/felipetomelin-*.tgz
             dist/SHA256SUMS
       - name: Create DRAFT release (never published here)

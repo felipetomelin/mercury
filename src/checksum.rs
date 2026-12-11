@@ -39,6 +39,10 @@ pub(crate) fn file_sha256(path: &Path) -> io::Result<String> {
     Ok(to_lower_hex(&hasher.finalize()))
 }
 
+pub(crate) fn bytes_sha256(bytes: &[u8]) -> String {
+    to_lower_hex(&Sha256::digest(bytes))
+}
+
 fn to_lower_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut output = String::with_capacity(bytes.len() * 2);
