@@ -74,6 +74,7 @@ impl Policy {
                 || target.max_bytes > MAX_FILE_BYTES
                 || !valid_path(&target.path)
                 || !valid_kind_path(target.kind, &target.path)
+                || (target.kind == TargetKind::Skill && is_third_party_skill(&target.path))
                 || (target.kind == TargetKind::CronJob
                     && uuid::Uuid::parse_str(&target.id).is_err())
             {
@@ -110,6 +111,9 @@ impl Policy {
             || proposal.source.len() > 256
         {
             return Err(PolicyError::InvalidProposal);
+        }
+        if target.kind == TargetKind::Skill && is_third_party_skill(&target.path) {
+            return Err(PolicyError::UnsupportedTarget);
         }
         check_existing_file(&target.path, target.max_bytes)?;
         let content = match target.kind {
@@ -267,6 +271,15 @@ pub(crate) fn cron_job_has_active_run(path: &Path, job_id: &str) -> Result<bool,
         .join("executions.db");
     mercury_cron::storage::job_has_active_run(&ledger, job_id)
         .map_err(|_| PolicyError::InvalidProposal)
+}
+
+/// Dropped by `mercury integration skills install` inside every third-party
+/// skill directory. Learn treats such skills as read-only (ADR 0003).
+pub const THIRD_PARTY_MARKER: &str = ".mercury-third-party.json";
+
+fn is_third_party_skill(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|dir| dir.join(THIRD_PARTY_MARKER).exists())
 }
 
 fn valid_id(id: &str) -> bool {
@@ -440,6 +453,60 @@ mod tests {
             policy.validate(true, proposal).unwrap_err(),
             PolicyError::TooLarge
         );
+    }
+
+    #[test]
+    fn third_party_skill_is_read_only_even_when_allowlisted() {
+        let fixture = Fixture::new();
+        let skill = fixture.root.join("SKILL.md");
+        fs::write(&skill, b"third party").unwrap();
+        let target = TargetPolicy {
+            id: "skill".into(),
+            path: skill,
+            kind: TargetKind::Skill,
+            max_bytes: 1024,
+        };
+        // Marker appearing after the policy was built must still block the write.
+        let policy = Policy::new(vec![target]).unwrap();
+        fs::write(fixture.root.join(THIRD_PARTY_MARKER), b"{}").unwrap();
+        let mut proposal = fixture.proposal();
+        proposal.target_id = "skill".into();
+        assert_eq!(
+            policy.validate(true, proposal).unwrap_err(),
+            PolicyError::UnsupportedTarget
+        );
+    }
+
+    #[test]
+    fn third_party_skill_is_rejected_when_building_policy() {
+        let fixture = Fixture::new();
+        let skill = fixture.root.join("SKILL.md");
+        fs::write(&skill, b"third party").unwrap();
+        fs::write(fixture.root.join(THIRD_PARTY_MARKER), b"{}").unwrap();
+        let result = Policy::new(vec![TargetPolicy {
+            id: "skill".into(),
+            path: skill,
+            kind: TargetKind::Skill,
+            max_bytes: 1024,
+        }]);
+        assert_eq!(result.err(), Some(PolicyError::InvalidPolicy));
+    }
+
+    #[test]
+    fn own_skill_without_marker_is_still_authorized() {
+        let fixture = Fixture::new();
+        let skill = fixture.root.join("SKILL.md");
+        fs::write(&skill, b"own").unwrap();
+        let policy = Policy::new(vec![TargetPolicy {
+            id: "skill".into(),
+            path: skill,
+            kind: TargetKind::Skill,
+            max_bytes: 1024,
+        }])
+        .unwrap();
+        let mut proposal = fixture.proposal();
+        proposal.target_id = "skill".into();
+        assert!(policy.validate(true, proposal).is_ok());
     }
 
     #[cfg(unix)]

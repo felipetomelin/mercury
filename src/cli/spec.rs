@@ -980,6 +980,35 @@ fn integration_command() -> Command {
                 .about("Show integration status")
                 .arg(flag("outdated-only")),
         )
+        .subcommand(
+            Command::new("skills")
+                .about("Opt-in third-party agent skills (plan, install, remove)")
+                .subcommand(
+                    Command::new("list")
+                        .about("List packs and install state")
+                        .arg(option("agent", "AGENT")),
+                )
+                .subcommand(
+                    Command::new("plan")
+                        .about("Show what an install would write")
+                        .arg(required("pack", "PACK"))
+                        .arg(option("agent", "AGENT")),
+                )
+                .subcommand(
+                    Command::new("install")
+                        .about("Install a pack from a verified local source (needs --yes)")
+                        .arg(required("pack", "PACK"))
+                        .arg(option("agent", "AGENT"))
+                        .arg(option("source", "DIR"))
+                        .arg(flag("yes")),
+                )
+                .subcommand(
+                    Command::new("remove")
+                        .about("Remove only what mercury installed")
+                        .arg(required("pack", "PACK"))
+                        .arg(option("agent", "AGENT")),
+                ),
+        )
 }
 
 fn plugin_command() -> Command {
