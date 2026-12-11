@@ -31,6 +31,7 @@ const DRAIN_LIMIT: u64 = 1024 * 1024;
 
 const INDEX_HTML: &str = include_str!("static/index.html");
 const APP_JS: &str = include_str!("static/app.js");
+const STYLE_CSS: &str = include_str!("static/style.css");
 
 /// Métodos da API JSON que a IDE pode chamar. Lista explícita, sem prefixos:
 /// um método novo na API não fica exposto por acidente. Fora daqui, de
@@ -242,6 +243,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
 enum Route {
     Index,
     AppJs,
+    StyleCss,
     Rpc,
     Events,
     Attention,
@@ -253,6 +255,7 @@ impl Route {
         match path {
             "/" => Some((Self::Index, "GET")),
             "/app.js" => Some((Self::AppJs, "GET")),
+            "/style.css" => Some((Self::StyleCss, "GET")),
             "/api/rpc" => Some((Self::Rpc, "POST")),
             "/api/events" => Some((Self::Events, "GET")),
             "/api/attention" => Some((Self::Attention, "GET")),
@@ -311,6 +314,7 @@ fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
     let response = match route {
         Route::Index => Response::html(INDEX_HTML),
         Route::AppJs => Response::javascript(APP_JS),
+        Route::StyleCss => Response::css(STYLE_CSS),
         Route::Rpc => rpc(shared, &body),
         Route::Attention => attention(shared),
         Route::Events => return events(stream, shared),
