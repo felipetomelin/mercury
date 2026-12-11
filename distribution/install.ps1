@@ -780,9 +780,9 @@ if ($useLocalPackage) {
 
     if ([string]::IsNullOrWhiteSpace($ManifestUrl)) {
         $ManifestUrl = if ($Channel -eq "preview") {
-            "https://mercury.dev/preview.json"
+            "https://github.com/felipetomelin/mercury/releases/latest/download/preview.json"
         } else {
-            "https://mercury.dev/latest.json"
+            "https://github.com/felipetomelin/mercury/releases/latest/download/latest.json"
         }
     }
 
