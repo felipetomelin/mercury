@@ -333,6 +333,7 @@ pub struct Config {
     pub attachments: AttachmentsConfig,
     pub knowledge: mercury_knowledge::Config,
     pub route: mercury_router::RouteConfig,
+    pub agent_profiles: std::collections::BTreeMap<String, super::AgentProfile>,
 }
 
 #[derive(Debug)]

@@ -1,5 +1,6 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 
+mod agent_profiles;
 mod attachments;
 mod io;
 mod keybinds;
@@ -16,6 +17,7 @@ mod window_title;
 mod write;
 
 pub use self::{
+    agent_profiles::AgentProfile,
     attachments::{AttachmentsConfig, PastePathConfig},
     io::{
         config_diagnostic_summary, config_dir, config_path, load_live_config,

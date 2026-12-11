@@ -114,6 +114,9 @@ pub enum ResponseResult {
     AgentList {
         agents: Vec<AgentInfo>,
     },
+    QueueList {
+        queues: Vec<super::queue::QueueInfo>,
+    },
     CronJob {
         job: CronJobInfo,
     },

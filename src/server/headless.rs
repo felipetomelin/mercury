@@ -3324,6 +3324,7 @@ impl HeadlessServer {
         self.app.start_usage_refresh_if_due(now);
         self.app.start_codex_usage_refresh_if_due(now);
         changed |= self.app.start_cron_due();
+        self.app.dispatch_message_queues(now);
 
         if self
             .app

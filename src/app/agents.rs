@@ -144,7 +144,7 @@ impl App {
 
     pub(super) fn start_agent(
         &mut self,
-        params: AgentStartParams,
+        mut params: AgentStartParams,
     ) -> Result<(crate::api::schema::AgentInfo, Vec<String>), AgentStartError> {
         let name = params.name;
         if !valid_agent_name(&name) {
@@ -153,6 +153,21 @@ impl App {
         let Some(kind) = crate::detect::parse_agent_label(&params.kind) else {
             return Err(AgentStartError::UnsupportedKind(params.kind));
         };
+        if params
+            .args
+            .first()
+            .is_some_and(|arg| arg == "--mercury-profile")
+        {
+            let [_, profile] = params.args.as_slice() else {
+                return Err(AgentStartError::InvalidArgument);
+            };
+            params.args = self
+                .agent_profiles
+                .get(profile)
+                .ok_or(AgentStartError::InvalidArgument)?
+                .launch_args(kind)
+                .map_err(|_| AgentStartError::InvalidArgument)?;
+        }
         if params
             .args
             .iter()
