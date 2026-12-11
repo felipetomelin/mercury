@@ -1733,6 +1733,21 @@
           ],
           "type": "object"
         },
+        "AttentionMarkSeenParams": {
+          "description": "`attention.mark_seen`: marks the current completions as seen in the server's\nin-memory \"seen\" store. Exactly one of `pane_id` or `all = true`.",
+          "properties": {
+            "all": {
+              "type": "boolean"
+            },
+            "pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "CatchUp": {
           "enum": [
             "skip",
@@ -5532,6 +5547,38 @@
         {
           "properties": {
             "method": {
+              "const": "attention.get",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "attention.mark_seen",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AttentionMarkSeenParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "workspace.create",
               "type": "string"
             },
@@ -7851,6 +7898,73 @@
             "bytes",
             "staged_in_message",
             "paste_text"
+          ],
+          "type": "object"
+        },
+        "Attention": {
+          "description": "Ordenado do mais para o menos urgente (`Ord` segue a ordem das variantes).",
+          "oneOf": [
+            {
+              "const": "needs_you",
+              "description": "Precisa de você: agente bloqueado.",
+              "type": "string"
+            },
+            {
+              "const": "finished_unseen",
+              "description": "Terminou e ainda não foi visto.",
+              "type": "string"
+            },
+            {
+              "const": "working",
+              "description": "Trabalhando sozinho.",
+              "type": "string"
+            }
+          ]
+        },
+        "AttentionEntry": {
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "attention": {
+              "$ref": "#/schemas/success_response/$defs/Attention"
+            },
+            "completion_seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "tab_id": {
+              "type": "string"
+            },
+            "terminal_id": {
+              "type": "string"
+            },
+            "workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "attention",
+            "pane_id",
+            "terminal_id",
+            "workspace_id",
+            "tab_id"
           ],
           "type": "object"
         },
@@ -11587,6 +11701,25 @@
               "required": [
                 "type",
                 "usage"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "entries": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/AttentionEntry"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "attention_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "entries"
               ],
               "type": "object"
             },

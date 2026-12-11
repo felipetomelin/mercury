@@ -14,12 +14,24 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::api::schema::{AgentInfo, AgentStatus};
 
 /// Ordenado do mais para o menos urgente (`Ord` segue a ordem das variantes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Attention {
     /// Precisa de você: agente bloqueado.
@@ -53,18 +65,18 @@ impl Attention {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AttentionEntry {
     pub attention: Attention,
     pub pane_id: String,
     pub terminal_id: String,
     pub workspace_id: String,
     pub tab_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_seq: Option<u64>,
 }
 
@@ -79,15 +91,28 @@ impl SeenCompletions {
         *seen = (*seen).max(seq);
     }
 
-    /// Marca como vistas todas as conclusões atuais. Sem chamador de produção ainda:
-    /// o CLI não persiste "visto"; a IDE/TUI consumirá isto.
-    #[cfg_attr(not(test), expect(dead_code))]
+    /// Marca como vistas todas as conclusões atuais.
     pub fn mark_all_seen(&mut self, agents: &[AgentInfo]) {
         for agent in agents {
             if let Some(seq) = agent.completion_seq {
                 self.mark_seen(&agent.pane_id, seq);
             }
         }
+    }
+
+    /// Marca como vista a conclusão atual de um único pane.
+    pub fn mark_pane_seen(&mut self, agents: &[AgentInfo], pane_id: &str) -> bool {
+        let Some(agent) = agents.iter().find(|agent| agent.pane_id == pane_id) else {
+            return false;
+        };
+        if let Some(seq) = agent.completion_seq {
+            self.mark_seen(pane_id, seq);
+        }
+        true
+    }
+
+    pub fn is_seen(&self, pane_id: &str, seq: u64) -> bool {
+        self.seen(pane_id).is_some_and(|seen| seq <= seen)
     }
 
     fn seen(&self, pane_id: &str) -> Option<u64> {
@@ -225,6 +250,27 @@ mod tests {
         let mut seen = SeenCompletions::default();
         seen.mark_all_seen(&agents);
         assert_eq!(states(&agents, &seen), [("p2".into(), Attention::Working)]);
+    }
+
+    #[test]
+    fn mark_pane_seen_is_idempotent_and_targets_one_pane() {
+        let agents = [
+            agent("p1", AgentStatus::Idle, Some(2)),
+            agent("p2", AgentStatus::Idle, Some(3)),
+        ];
+        let mut seen = SeenCompletions::default();
+        assert!(seen.mark_pane_seen(&agents, "p1"));
+        let once = seen.clone();
+        assert!(seen.mark_pane_seen(&agents, "p1"));
+        assert_eq!(seen, once);
+        assert_eq!(
+            states(&agents, &seen),
+            [("p2".into(), Attention::FinishedUnseen)]
+        );
+        assert!(!seen.mark_pane_seen(&agents, "nope"));
+        // Uma conclusão mais nova do mesmo pane volta a alertar.
+        let next = [agent("p1", AgentStatus::Idle, Some(7))];
+        assert_eq!(states(&next, &seen).len(), 1);
     }
 
     #[test]

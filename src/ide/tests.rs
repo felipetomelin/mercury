@@ -94,6 +94,13 @@ impl Harness {
         ]
     }
 
+    fn cookie_headers(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("Host", self.host()),
+            ("Cookie", format!("mercury_ide={}", self.server.token())),
+        ]
+    }
+
     fn rpc(&self, headers: &[(&str, String)], body: &str) -> (u16, String, String) {
         self.request("POST", "/api/rpc", headers, body)
     }
@@ -302,25 +309,125 @@ fn responses_have_no_cors_and_forbid_caching() {
 }
 
 #[test]
-fn static_pages_need_no_token_but_host_is_checked() {
+fn pages_and_api_without_token_are_401() {
     let h = Harness::new();
     let headers = vec![("Host", h.host())];
-    let (status, head, body) = h.request("GET", "/", &headers, "");
-    assert_eq!(status, 200);
-    assert!(head.contains("text/html"));
-    assert!(body.contains("session.snapshot") || body.contains("app.js"));
-    let (status, head, body) = h.request("GET", "/app.js", &headers, "");
-    assert_eq!(status, 200);
-    assert!(head.contains("javascript"));
-    assert!(body.contains("session.snapshot"));
+    for path in [
+        "/",
+        "/app.js",
+        "/style.css",
+        "/api/attention",
+        "/api/events",
+    ] {
+        let (status, _, body) = h.request("GET", path, &headers, "");
+        assert_eq!(status, 401, "{path}");
+        assert!(!body.contains("<html"), "{path}");
+    }
+    assert_eq!(h.rpc(&headers, SNAPSHOT).0, 401);
     let bad = vec![("Host", "evil.example".to_string())];
     assert_eq!(h.request("GET", "/", &bad, "").0, 403);
 }
 
 #[test]
-fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
+fn wrong_entry_token_is_401_and_sets_no_cookie() {
     let h = Harness::new();
     let headers = vec![("Host", h.host())];
+    let (status, head, _) = h.request("GET", "/?t=nope", &headers, "");
+    assert_eq!(status, 401);
+    assert!(!head.contains("set-cookie"));
+    let longer = format!("/?t={}x", h.server.token());
+    assert_eq!(h.request("GET", &longer, &headers, "").0, 401);
+}
+
+#[test]
+fn right_entry_token_redirects_with_httponly_strict_cookie_and_no_token_in_location() {
+    let h = Harness::new();
+    let headers = vec![("Host", h.host())];
+    let path = format!("/?t={}", h.server.token());
+    let (status, head, body) = h.request("GET", &path, &headers, "");
+    assert_eq!(status, 302);
+    let line = |name: &str| {
+        head.lines()
+            .find(|l| l.starts_with(name))
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(line("location:"), "location: /");
+    let cookie = line("set-cookie:");
+    assert!(cookie.contains("httponly"), "{cookie}");
+    assert!(cookie.contains("samesite=strict"), "{cookie}");
+    assert!(cookie.contains("path=/"), "{cookie}");
+    assert!(
+        !cookie.contains("max-age") && !cookie.contains("expires"),
+        "{cookie}"
+    );
+    assert!(cookie.contains(&format!("mercury_ide={}", h.server.token().to_lowercase())));
+    assert!(!head.contains("location: /?") && !body.contains(h.server.token()));
+}
+
+#[test]
+fn cookie_serves_pages_and_get_api() {
+    let h = Harness::new();
+    let headers = h.cookie_headers();
+    let (status, head, body) = h.request("GET", "/", &headers, "");
+    assert_eq!(status, 200);
+    assert!(head.contains("text/html"));
+    assert!(body.contains("app.js"));
+    let (status, head, body) = h.request("GET", "/app.js", &headers, "");
+    assert_eq!(status, 200);
+    assert!(head.contains("javascript"));
+    assert!(body.contains("session.snapshot") || body.contains("api("));
+    assert_eq!(h.request("GET", "/style.css", &headers, "").0, 200);
+    assert_eq!(h.request("GET", "/api/events", &headers, "").0, 200);
+    let wrong = vec![
+        ("Host", h.host()),
+        ("Cookie", "mercury_ide=nope".to_string()),
+    ];
+    assert_eq!(h.request("GET", "/", &wrong, "").0, 401);
+}
+
+#[test]
+fn cookie_alone_cannot_post_rpc_but_with_custom_header_or_bearer_can() {
+    let h = Harness::new();
+    let mut headers = h.cookie_headers();
+    headers.push(("Origin", h.origin()));
+    let (status, _, _) = h.rpc(&headers, SNAPSHOT);
+    assert_eq!(status, 403);
+    assert!(h.backend.calls.lock().unwrap().is_empty());
+
+    headers.push(("X-Mercury-IDE", "1".to_string()));
+    assert_eq!(h.rpc(&headers, SNAPSHOT).0, 200);
+
+    let mut bearer = h.good_headers();
+    bearer.push(("Cookie", "mercury_ide=nope".to_string()));
+    assert_eq!(h.rpc(&bearer, SNAPSHOT).0, 200);
+}
+
+#[test]
+fn cookie_with_wrong_origin_or_host_is_403() {
+    let h = Harness::new();
+    let mut headers = h.cookie_headers();
+    headers.push(("X-Mercury-IDE", "1".to_string()));
+    headers.push(("Origin", "http://evil.example".to_string()));
+    assert_eq!(h.rpc(&headers, SNAPSHOT).0, 403);
+    let mut headers = h.cookie_headers();
+    headers[0] = ("Host", "evil.example".to_string());
+    assert_eq!(h.request("GET", "/", &headers, "").0, 403);
+}
+
+#[test]
+fn printed_url_carries_token_in_query_not_fragment() {
+    let h = Harness::new();
+    assert_eq!(
+        h.server.url(),
+        format!("http://{}/?t={}", h.addr(), h.server.token())
+    );
+}
+
+#[test]
+fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
+    let h = Harness::new();
+    let headers = h.cookie_headers();
     let mut assets = Vec::new();
     for path in ["/", "/app.js", "/style.css"] {
         let (status, head, body) = h.request("GET", path, &headers, "");
@@ -389,6 +496,12 @@ struct SnapshotBackend;
 
 impl Backend for SnapshotBackend {
     fn call(&self, request: Value) -> std::io::Result<Value> {
+        // Servidor antigo: não conhece `attention.get`.
+        if request["method"] == "attention.get" {
+            return Ok(
+                json!({"id": request["id"], "error": {"code": "invalid_request", "message": "unknown method"}}),
+            );
+        }
         assert_eq!(request["method"], "session.snapshot");
         let agent = |pane: &str, status: &str| {
             json!({
@@ -428,6 +541,55 @@ fn attention_route_reuses_the_shared_attention_reducer() {
     assert_eq!(entries[0]["attention"], "needs_you");
     assert_eq!(entries[0]["pane_id"], "p2");
     assert_eq!(entries[1]["attention"], "working");
+}
+
+struct AttentionBackend(Mutex<Vec<String>>);
+
+impl Backend for AttentionBackend {
+    fn call(&self, request: Value) -> std::io::Result<Value> {
+        let method = request["method"].as_str().unwrap().to_string();
+        self.0.lock().unwrap().push(method.clone());
+        assert_eq!(method, "attention.get");
+        Ok(
+            json!({"id": request["id"], "result": {"type": "attention_list", "entries": [{
+                "attention": "finished_unseen", "pane_id": "p1", "terminal_id": "t1",
+                "workspace_id": "w1", "tab_id": "w1:1", "completion_seq": 3,
+            }]}}),
+        )
+    }
+
+    fn subscribe(&self, _: Value) -> std::io::Result<EventLines> {
+        Ok(Box::new(std::iter::empty()))
+    }
+}
+
+#[test]
+fn attention_route_uses_the_server_seen_store_when_available() {
+    let backend = Arc::new(AttentionBackend(Mutex::default()));
+    let server = IdeServer::start(IdeConfig::loopback(0), backend.clone()).unwrap();
+    let h = Harness {
+        server,
+        backend: Arc::new(FakeBackend::default()),
+    };
+    let (status, _, body) = h.request("GET", "/api/attention", &h.good_headers(), "");
+    assert_eq!(status, 200);
+    let entries: Vec<Value> = serde_json::from_str(&body).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["attention"], "finished_unseen");
+    assert_eq!(*backend.0.lock().unwrap(), ["attention.get"]);
+}
+
+#[test]
+fn attention_methods_are_in_the_allowlist() {
+    let h = Harness::new();
+    for method in ["attention.get", "attention.mark_seen"] {
+        let body = json!({"id": "1", "method": method, "params": {"all": true}}).to_string();
+        let (status, _, _) = h.rpc(&h.good_headers(), &body);
+        assert_eq!(status, 200, "{method}");
+    }
+    let calls = h.backend.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1]["method"], "attention.mark_seen");
 }
 
 #[test]
