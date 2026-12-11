@@ -1,0 +1,184 @@
+[
+ {
+  "id": 1,
+  "text": "Rode git status traço traço short e me mostre só os arquivos modificados.",
+  "literals": [
+   "git status --short"
+  ]
+ },
+ {
+  "id": 2,
+  "text": "Execute cargo test traço traço lib antes de abrir o pull request.",
+  "literals": [
+   "cargo test --lib"
+  ]
+ },
+ {
+  "id": 3,
+  "text": "Abra o arquivo src barra app barra routes ponto ts e explique o roteamento.",
+  "literals": [
+   "src/app/routes.ts"
+  ]
+ },
+ {
+  "id": 4,
+  "text": "Renomeie a função getUserById para findUserById em todo o projeto.",
+  "literals": [
+   "getUserById",
+   "findUserById"
+  ]
+ },
+ {
+  "id": 5,
+  "text": "Adicione um teste para o parser em crates barra core barra src barra lexer ponto rs.",
+  "literals": [
+   "crates/core/src/lexer.rs"
+  ]
+ },
+ {
+  "id": 6,
+  "text": "Rode git diff traço traço stat e resuma o que mudou.",
+  "literals": [
+   "git diff --stat"
+  ]
+ },
+ {
+  "id": 7,
+  "text": "Corrija o erro na linha 87 do arquivo server ponto py.",
+  "literals": [
+   "server.py",
+   "87"
+  ]
+ },
+ {
+  "id": 8,
+  "text": "Crie uma branch chamada fix barra login traço redirect.",
+  "literals": [
+   "fix/login-redirect"
+  ]
+ },
+ {
+  "id": 9,
+  "text": "Instale com npm install traço traço save traço exact zod.",
+  "literals": [
+   "npm install --save-exact zod"
+  ]
+ },
+ {
+  "id": 10,
+  "text": "Por que a função loadSettings devolve undefined quando o arquivo não existe?",
+  "literals": [
+   "loadSettings",
+   "undefined"
+  ]
+ },
+ {
+  "id": 11,
+  "text": "Refatore o componente OrderList ponto tsx para usar o hook useOrders.",
+  "literals": [
+   "OrderList.tsx",
+   "useOrders"
+  ]
+ },
+ {
+  "id": 12,
+  "text": "Rode cargo clippy traço traço workspace e corrija os avisos.",
+  "literals": [
+   "cargo clippy --workspace"
+  ]
+ },
+ {
+  "id": 13,
+  "text": "Aumente o limite de tentativas para 5 na função retryRequest.",
+  "literals": [
+   "retryRequest",
+   "5"
+  ]
+ },
+ {
+  "id": 14,
+  "text": "Leia o CHANGELOG ponto md e liste as mudanças da última versão.",
+  "literals": [
+   "CHANGELOG.md"
+  ]
+ },
+ {
+  "id": 15,
+  "text": "Faça o commit com a mensagem feat dois pontos adiciona ditado por voz.",
+  "literals": [
+   "feat: adiciona ditado por voz"
+  ]
+ },
+ {
+  "id": 16,
+  "text": "Abra docs barra adr barra 0001 traço voz ponto md.",
+  "literals": [
+   "docs/adr/0001-voz.md"
+  ]
+ },
+ {
+  "id": 17,
+  "text": "Mude a constante DEFAULT_TIMEOUT de 30 para 60.",
+  "literals": [
+   "DEFAULT_TIMEOUT"
+  ]
+ },
+ {
+  "id": 18,
+  "text": "Rode git log traço traço oneline traço n 5 e me mostre o resultado.",
+  "literals": [
+   "git log --oneline -n 5"
+  ]
+ },
+ {
+  "id": 19,
+  "text": "O endpoint barra api barra v2 barra orders retorna 500 em produção.",
+  "literals": [
+   "/api/v2/orders",
+   "500"
+  ]
+ },
+ {
+  "id": 20,
+  "text": "Escreva um teste de integração para o handler cancelOrder.",
+  "literals": [
+   "cancelOrder"
+  ]
+ },
+ {
+  "id": 21,
+  "text": "Rode npm run lint e me diga quais regras falharam.",
+  "literals": [
+   "npm run lint"
+  ]
+ },
+ {
+  "id": 22,
+  "text": "Edite o arquivo tsconfig ponto json e suba o target para ES2022.",
+  "literals": [
+   "tsconfig.json",
+   "ES2022"
+  ]
+ },
+ {
+  "id": 23,
+  "text": "Rode pytest traço k test underscore checkout e mostre a saída.",
+  "literals": [
+   "pytest -k test_checkout"
+  ]
+ },
+ {
+  "id": 24,
+  "text": "Resolva os conflitos de merge em src barra main ponto rs mantendo as duas mudanças.",
+  "literals": [
+   "src/main.rs"
+  ]
+ },
+ {
+  "id": 25,
+  "text": "Rode docker compose logs traço f api e procure por erros de conexão.",
+  "literals": [
+   "docker compose logs -f api"
+  ]
+ }
+]
