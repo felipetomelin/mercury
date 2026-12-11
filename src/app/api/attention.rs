@@ -28,7 +28,14 @@ impl App {
         let agents = self.collect_agent_infos();
         match (params.pane_id, params.all) {
             (Some(pane_id), false) => {
-                if !self.state.attention_seen.mark_pane_seen(&agents, &pane_id) {
+                if let Some(seq) = params.completion_seq {
+                    let Some(agent) = agents.iter().find(|agent| agent.pane_id == pane_id) else {
+                        return encode_error(id, "pane_not_found", "agent pane not found");
+                    };
+                    if agent.completion_seq.is_some_and(|current| seq <= current) {
+                        self.state.attention_seen.mark_seen(&pane_id, seq);
+                    }
+                } else if !self.state.attention_seen.mark_pane_seen(&agents, &pane_id) {
                     return encode_error(
                         id,
                         "pane_not_found",
@@ -125,6 +132,7 @@ mod tests {
             Method::AttentionMarkSeen(AttentionMarkSeenParams {
                 pane_id: Some(pane.clone()),
                 all: false,
+                completion_seq: None,
             })
         };
         assert!(entries(call(&mut app, mark())).is_empty());
@@ -148,6 +156,7 @@ mod tests {
             Method::AttentionMarkSeen(AttentionMarkSeenParams {
                 pane_id: None,
                 all: true,
+                completion_seq: None,
             }),
         );
         // Conclusão mais antiga (seq 4) não faz o visto recuar nem alerta.
@@ -157,6 +166,7 @@ mod tests {
             Method::AttentionMarkSeen(AttentionMarkSeenParams {
                 pane_id: Some(pane),
                 all: false,
+                completion_seq: None,
             }),
         );
         assert!(entries(call(&mut app, Method::AttentionGet(EmptyParams::default()))).is_empty());
@@ -180,6 +190,7 @@ mod tests {
             Method::AttentionMarkSeen(AttentionMarkSeenParams {
                 pane_id: Some(pane.clone()),
                 all: false,
+                completion_seq: None,
             }),
         );
         let (ws_idx, pane_id) = app.parse_pane_id(&pane).unwrap();
@@ -219,6 +230,7 @@ mod tests {
             Method::AttentionMarkSeen(AttentionMarkSeenParams {
                 pane_id: Some(initial[0].pane_id.clone()),
                 all: false,
+                completion_seq: None,
             }),
         ));
         assert_eq!(single.len(), 1);
@@ -229,10 +241,28 @@ mod tests {
                 Method::AttentionMarkSeen(AttentionMarkSeenParams {
                     pane_id: None,
                     all: true,
+                    completion_seq: None,
                 })
             ))
             .is_empty());
         }
+    }
+
+    #[test]
+    fn stale_display_acknowledgement_does_not_erase_new_completion() {
+        let mut app = app();
+        let pane = complete(&mut app, 5);
+        complete(&mut app, 6);
+        let remaining = entries(call(
+            &mut app,
+            Method::AttentionMarkSeen(AttentionMarkSeenParams {
+                pane_id: Some(pane),
+                all: false,
+                completion_seq: Some(5),
+            }),
+        ));
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].completion_seq, Some(6));
     }
 
     #[test]
@@ -244,6 +274,7 @@ mod tests {
             AttentionMarkSeenParams {
                 pane_id: Some("p".into()),
                 all: true,
+                completion_seq: None,
             },
         ] {
             let value = call(&mut app, Method::AttentionMarkSeen(params));
@@ -254,6 +285,7 @@ mod tests {
             Method::AttentionMarkSeen(AttentionMarkSeenParams {
                 pane_id: Some("nope".into()),
                 all: false,
+                completion_seq: None,
             }),
         );
         assert_eq!(value["error"]["code"], "pane_not_found");

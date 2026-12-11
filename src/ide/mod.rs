@@ -25,6 +25,8 @@ pub use backend::SocketBackend;
 use http::Response;
 
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
+// 16 MiB of image bytes encoded as base64 plus the JSON envelope.
+const MAX_ATTACHMENT_BODY_BYTES: usize = 24 * 1024 * 1024;
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -74,6 +76,7 @@ const ALLOWED_METHODS: &[&str] = &[
     "agent.rename",
     "agent.start",
     "agent.prompt",
+    "attachment.stage",
     "agent.wait",
 ];
 
@@ -335,11 +338,16 @@ fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
         return Err(Response::text(401, "unauthorized"));
     }
     // Cookie sozinho em POST não basta: exige Bearer ou o cabeçalho customizado.
-    if !bearer_ok && request.method == "POST" && request.header(CSRF_HEADER).is_none() {
+    if !bearer_ok && request.method == "POST" && request.header(CSRF_HEADER) != Some("1") {
         return Err(Response::text(403, "missing csrf header"));
     }
 
-    let body = http::read_body(stream, &request, head.leftover, MAX_BODY_BYTES)?;
+    let max = if matches!(route, Route::Rpc) {
+        MAX_ATTACHMENT_BODY_BYTES
+    } else {
+        MAX_BODY_BYTES
+    };
+    let body = http::read_body(stream, &request, head.leftover, max)?;
     let response = match route {
         Route::Index => Response::html(INDEX_HTML),
         Route::AppJs => Response::javascript(APP_JS),
@@ -383,6 +391,9 @@ fn backend_failure(error: &io::Error) -> Response {
 
 fn rpc(shared: &Shared, body: &[u8]) -> Response {
     let Ok(Value::Object(mut object)) = serde_json::from_slice::<Value>(body) else {
+        if body.len() > MAX_BODY_BYTES {
+            return Response::text(413, "payload too large");
+        }
         return Response::text(400, "invalid request");
     };
     let (Some(Value::String(id)), Some(Value::String(method))) =
@@ -390,6 +401,14 @@ fn rpc(shared: &Shared, body: &[u8]) -> Response {
     else {
         return Response::text(400, "invalid request");
     };
+    let max = if method == "attachment.stage" {
+        MAX_ATTACHMENT_BODY_BYTES
+    } else {
+        MAX_BODY_BYTES
+    };
+    if body.len() > max {
+        return Response::text(413, "payload too large");
+    }
     if !ALLOWED_METHODS.contains(&method.as_str()) {
         return Response::text(403, "method not allowed");
     }

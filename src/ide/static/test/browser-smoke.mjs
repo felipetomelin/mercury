@@ -10,9 +10,9 @@ const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const scratch = process.env.MERCURY_SMOKE_TMP || join(root, '.cache', 'ide-smoke');
 await mkdir(scratch, { recursive: true });
 const base = await mkdtemp(join(scratch, 'isolated-'));
-const sock = '/tmp/mui-' + process.pid + '.sock';
+const sock = join(scratch, 'mui-' + process.pid + '.sock');
 const binary = process.env.MERCURY_BIN || join(root, 'target/debug/mercury');
-const env = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TERM: 'xterm-256color', HOME: base, XDG_CONFIG_HOME: base+'/config', XDG_DATA_HOME: base+'/data', XDG_CACHE_HOME: base+'/cache', XDG_RUNTIME_DIR: base+'/run', MERCURY_SOCKET_PATH: sock, MERCURY_CLIENT_SOCKET_PATH: '/tmp/muic-'+process.pid+'.sock', SHELL: '/bin/sh', CLAUDE_CONFIG_DIR: base+'/claude', CODEX_HOME: base+'/codex', TMPDIR: base+'/tmp' };
+const env = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TERM: 'xterm-256color', HOME: base, XDG_CONFIG_HOME: base+'/config', XDG_DATA_HOME: base+'/data', XDG_CACHE_HOME: base+'/cache', XDG_RUNTIME_DIR: base+'/run', MERCURY_SOCKET_PATH: sock, MERCURY_CLIENT_SOCKET_PATH: join(scratch, 'muic-'+process.pid+'.sock'), SHELL: '/bin/sh', CLAUDE_CONFIG_DIR: base+'/claude', CODEX_HOME: base+'/codex', TMPDIR: base+'/tmp' };
 for (const key of ['HERMES_HOME','MERCURY_SESSION','MERCURY_ENV']) delete env[key];
 await mkdir(base+'/config/mercury-dev', { recursive:true });
 await mkdir(base+'/tmp', { recursive:true });
@@ -38,15 +38,46 @@ try {
  const snapshot=await socketCall('session.snapshot');
  console.log('snapshot',JSON.stringify(snapshot).slice(0,1000));
  if(!snapshot.result.snapshot.workspaces.length) console.log('workspace created',JSON.stringify(await socketCall('workspace.create',{cwd:base,label:'isolated-smoke'})).slice(0,1000));
+ const panes = {};
  for (const state of ['blocked','idle','working']) {
   const created=await socketCall('workspace.create',{cwd:base,label:'smoke-'+state});
-  const pane=created.result.root_pane.pane_id;
+  const pane=created.result.root_pane.pane_id; panes[state] = pane;
   const params={pane_id:pane,source:'test',agent:'pi',state:'working',seq:1};
   console.log('synthetic hook working',JSON.stringify(await socketCall('pane.report_agent',params)));
   if(state!=='working') console.log('synthetic hook '+state,JSON.stringify(await socketCall('pane.report_agent',{...params,state,seq:2})));
  }
  const ide=start(binary,['ide']);
- const url=await new Promise((resolve,reject)=>{let text='';ide.stdout.on('data',d=>{text+=d;const match=text.match(/http:\/\/127\.0\.0\.1:\d+\/[^\s]*/);if(match)resolve(match[0]);});setTimeout(()=>reject(Error('no IDE URL '+logs.join('').replace(/([?#]token=)[A-Za-z0-9_-]+/g, '$1REDACTED').slice(-1000))),10000);});
+ const url=await new Promise((resolve,reject)=>{let text='';ide.stdout.on('data',d=>{text+=d;const match=text.match(/http:\/\/127\.0\.0\.1:\d+\/[^\s]*/);if(match)resolve(match[0]);});setTimeout(()=>reject(Error('no IDE URL '+logs.join('').replace(/([?&#](?:token|t)=)[A-Za-z0-9_-]+/g, '$1REDACTED').slice(-1000))),10000);});
+ const origin = new URL(url).origin;
+ for (const path of ['/', '/app.js', '/lib.js', '/style.css', '/api/attention']) assert.equal((await fetch(origin+path)).status,401);
+ const entry = await fetch(url,{redirect:'manual'});
+ assert.equal(entry.status,302); assert.equal(entry.headers.get('location'),'/');
+ const sessionCookie = entry.headers.get('set-cookie');
+ assert.match(sessionCookie,/HttpOnly/); assert.match(sessionCookie,/SameSite=Strict/);
+ const cookie = sessionCookie.split(';')[0];
+ const httpRpc = async (method,params={},csrf=true) => {
+  const response = await fetch(origin+'/api/rpc',{method:'POST',headers:{Cookie:cookie,'Content-Type':'application/json',...(csrf?{'X-Mercury-IDE':'1'}:{})},body:JSON.stringify({id:'http-smoke',method,params})});
+  return {status:response.status, data:response.status===200?await response.json():null};
+ };
+ assert.equal((await httpRpc('session.snapshot',{},false)).status,403);
+ assert.equal((await httpRpc('session.snapshot')).status,200);
+ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==','base64');
+ const attachmentParams = (message,data=png)=>({message_id:message,name:'real.png',data_base64:data.toString('base64')});
+ for(let n=1;n<=21;n++) {
+  const reply=await httpRpc('attachment.stage',attachmentParams('http_smoke'));
+  assert.equal(reply.status,200);
+  if(n<=20) {assert.equal(reply.data.result.attachment.staged_in_message,n);assert.deepEqual(await readFile(reply.data.result.attachment.path),png);}
+  else assert.equal(reply.data.error.code,'too_many_attachments');
+ }
+ const boundary=Buffer.alloc(16*1024*1024);png.copy(boundary);
+ const accepted=await httpRpc('attachment.stage',attachmentParams('boundary',boundary));
+ assert.equal(accepted.status,200);assert.equal(accepted.data.result.attachment.bytes,boundary.length);
+ assert.deepEqual(await readFile(accepted.data.result.attachment.path),boundary);
+ const oversize=Buffer.concat([boundary,Buffer.from([0])]);
+ assert.equal((await httpRpc('attachment.stage',attachmentParams('oversize',oversize))).data.error.code,'attachment_too_large');
+ assert.equal((await httpRpc('agent.prompt',{target:'nope',text:'x'.repeat(256*1024)})).status,413);
+ assert.equal((await httpRpc('attachment.stage',{data_base64:'x'.repeat(24*1024*1024)})).status,413);
+ console.log('HTTP auth, cookie redirect, CSRF, PNG bytes, 16MiB boundary, size refusal and 21st server attachment: PASS');
  start(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--remote-debugging-port=0','--user-data-dir='+base+'/chrome','about:blank']);
  const port=await until(async()=>Number((await readFile(base+'/chrome/DevToolsActivePort','utf8')).split('\n')[0]));
  const targets=await (await fetch('http://127.0.0.1:'+port+'/json')).json();
@@ -61,6 +92,10 @@ try {
  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.grp span:first-child')].map(e=>e.textContent)`), ['Precisa de você','Terminou e não visto','Trabalhando']);
  await until(()=>evaluate(`!!document.querySelector('#rows .row') || document.querySelector('#rows .empty')?.textContent.includes('Nenhum')`));
  await new Promise(r=>setTimeout(r,1000));
+ await evaluate(`(() => {const input=document.querySelector('#file');const transfer=new DataTransfer();transfer.items.add(new File([Uint8Array.from(atob('${png.toString('base64')}'),c=>c.charCodeAt(0))],'browser.png',{type:'image/png'}));input.files=transfer.files;input.dispatchEvent(new Event('change'));})()`);
+ await until(()=>evaluate(`document.querySelector('#attWrap .n2')?.textContent.includes('pronto')`));
+ await evaluate(`document.querySelector('#attWrap .x').click()`);
+ console.log('real browser PNG upload through cookie and CSRF: PASS');
  console.log('initial state',await evaluate(`({rows:document.querySelectorAll('.row').length, banner:document.querySelector('#conn').hidden, ch:document.querySelector('#ch').innerText})`));
  await evaluate(`(() => {
   document.querySelector('.mnav [data-view="chat"]').click();
@@ -101,12 +136,31 @@ try {
  await until(()=>prompts.length===2);
  console.log('clipboard real, Enter newline, explicit button/Ctrl+Enter rejected by blocked synthetic agent, draft retained: PASS');
  await cmd('Page.navigate',{url:'about:blank'});
- await cmd('Page.navigate',{url:new URL(url).origin+'/#token=invalid'});
- await until(()=>evaluate(`!!document.querySelector('#tok')`));
- console.log('401 token gate: PASS');
+ await cmd('Network.clearBrowserCookies');
+ await cmd('Page.navigate',{url:new URL(url).origin+'/?t=invalid'});
+ await until(()=>evaluate(`document.body?.innerText.includes('unauthorized')`));
+ console.log('401 protected entry: PASS');
  await cmd('Page.navigate',{url:'about:blank'});
  await cmd('Page.navigate',{url});
  await until(()=>evaluate(`document.querySelectorAll('.row').length===3`));
+ const completedPane = panes.idle;
+ const before = (await socketCall('attention.get')).result.entries.find(e=>e.pane_id===completedPane);
+ assert.ok(before?.completion_seq);
+ await evaluate(`document.querySelector('.row[data-id="${completedPane}"]').click()`);
+ await until(async()=>!(await socketCall('attention.get')).result.entries.some(e=>e.pane_id===completedPane));
+ const cliOutput = await new Promise((resolve,reject)=>{
+  const cli=start(binary,['attention','--json']);let text='';cli.stdout.on('data',d=>text+=d);cli.on('error',reject);cli.on('close',code=>code===0?resolve(text):reject(Error('CLI attention exit '+code)));
+ });
+ assert.ok(!JSON.parse(cliOutput).some(e=>e.pane_id===completedPane));
+ for (const [state,seq] of [['working',3],['idle',4]]) assert.ok((await socketCall('pane.report_agent',{pane_id:completedPane,source:'test',agent:'pi',state,seq})).result);
+ const newer = (await socketCall('attention.get')).result.entries.find(e=>e.pane_id===completedPane);
+ assert.ok(newer.completion_seq > before.completion_seq);
+ await httpRpc('attention.mark_seen',{pane_id:completedPane,completion_seq:before.completion_seq});
+ assert.equal((await socketCall('attention.get')).result.entries.find(e=>e.pane_id===completedPane).completion_seq,newer.completion_seq);
+ await until(()=>evaluate(`document.querySelector('.row[data-id="${completedPane}"]')?.textContent.includes('terminou e não visto')`));
+ await evaluate(`document.querySelector('.mnav [data-view="detail"]').click()`);
+ await until(async()=>!(await socketCall('attention.get')).result.entries.some(e=>e.pane_id===completedPane));
+ console.log('IDE opening session/detail shares seen with CLI; stale acknowledgement preserves a new completion: PASS');
  await cmd('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
  await until(()=>evaluate(`!document.querySelector('#conn').hidden`));
  await cmd('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
@@ -114,5 +168,5 @@ try {
  await until(()=>evaluate(`document.querySelector('#conn').hidden`));
  console.log('connection error and real retry: PASS');
  console.log('PASS: real server, zero overflow 1440/390, visible buttons >=44px, no baseline console errors, no automatic agent.prompt');
-} catch(error) {console.error(error);console.error('process logs',logs.join('').replace(/([?#]token=)[A-Za-z0-9_-]+/g, '$1REDACTED').slice(-2000));process.exitCode=1;}
+} catch(error) {console.error(error);console.error('process logs',logs.join('').replace(/([?&#](?:token|t)=)[A-Za-z0-9_-]+/g, '$1REDACTED').slice(-2000));process.exitCode=1;}
 finally {ws?.close();for(const c of children.reverse())c.kill('SIGTERM');await new Promise(r=>setTimeout(r,500));for(const c of children)c.kill('SIGKILL');await rm(base,{recursive:true,force:true});await rm(sock,{force:true});await rm(sock+'.agent',{force:true});await rm(sock.replace('.sock','-client.sock'),{force:true});await rm(env.MERCURY_CLIENT_SOCKET_PATH,{force:true});}

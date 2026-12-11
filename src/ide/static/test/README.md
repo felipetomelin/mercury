@@ -5,14 +5,12 @@ Sem build de frontend, pacotes npm ou dependências de teste externas.
 ## Funções puras e sintaxe ESM
 
 ```sh
-node --test src/ide/static/test/*.test.mjs
+node --test src/ide/static/test/lib.test.mjs
 ```
 
-Cobre os limites de 16 MiB e 20 anexos, agrupamento estável por urgência,
-composição da mensagem e o formato Unix de `src/server/attachment_paste.rs`:
-relativo dentro do workspace, absoluto fora dele, prefixo, aspas, escapes e
-recusa de caracteres de controle. `app.js` e `lib.js` também são compilados
-explicitamente como ESM para detectar erros de sintaxe do navegador.
+Cobre caminhos relativos/absolutos, prefixo/aspas/escapes Unix, caracteres de
+controle, composição, agrupamento de atenção, limites de 16 MiB e 20 anexos.
+Compila app.js e lib.js como ESM para detectar erros de sintaxe do navegador.
 
 ## Chrome real com servidor real (macOS)
 
@@ -23,54 +21,44 @@ MERCURY_SMOKE_TMP="$HOME/.hermes/cache/scratch" \
   node src/ide/static/test/browser-smoke.mjs
 ```
 
-O script usa somente bibliotecas nativas do Node (incluindo WebSocket/CDP).
-`MERCURY_BIN` e `CHROME_BIN` podem indicar outros binários. O diretório temporário
-padrão é `.cache/ide-smoke` do repositório. Servidor, IDE, Chrome e arquivos
-transitórios são encerrados/removidos em `finally`. O socket é curto em `/tmp`.
-HOME/XDG, homes dos agentes e perfil do Chrome são isolados; `HERMES_HOME` não
-é herdado. Learn/Knowledge e preparação automática de integrações ficam desligados.
-O clipboard textual é restaurado depois da verificação de cópia.
+Somente bibliotecas nativas do Node (incluindo WebSocket/CDP). `MERCURY_BIN`
+e `CHROME_BIN` podem indicar outros binários. O scratch padrão é
+`.cache/ide-smoke` no repositório; sockets ficam no scratch e precisam de caminho
+curto o suficiente para Unix. HOME/XDG, homes de agentes, staging e Chrome são
+isolados; HERMES_HOME não é herdado. Learn/Knowledge e preparação automática de
+integrações ficam desligados. Filhos e temporários são removidos em `finally`.
+O clipboard textual é restaurado após a verificação de cópia.
 
-Usa hooks explicitamente sintéticos de `pi` pelo socket real, sem executar
-qualquer provedor. Verifica três grupos de urgência, saída real da API, caminhos
-colados, mensagem de limite de 20 arquivos, imagem acima de 16 MiB, bloqueio de
-envio por erro, alvos de botão de pelo menos 44 px, overflow horizontal zero nas
-três vistas em 1440 e 390 px, clipboard real, Enter sem envio, envio explícito por
-botão e Ctrl+Enter recusado pelo agente bloqueado, retenção do rascunho, gate 401
-e recuperação de conexão por retry. As falhas de rede induzidas para testar
-401/offline são separadas da coleta inicial de console/rede sem erros.
+Hooks de pi são explicitamente sintéticos, sem executar provedor. Exercita:
 
-## Validação em 2026-12-11
+- Páginas e estáticos sem autenticação retornam 401; `/?t=` válido retorna 302
+  para `/`, com cookie HttpOnly/SameSite=Strict. Token inválido é recusado.
+- Cookie com POST sem `X-Mercury-IDE: 1` é recusado. A UI não lê token de fragmento.
+- Upload de PNG pelo navegador e pelo HTTP real; bytes gravados são conferidos.
+  O HTTP aceita base64 de 16 MiB de bytes mais envelope (máximo 24 MiB somente
+  para attachment.stage); outros métodos continuam limitados a 256 KiB.
+- Imagem de 16 MiB é aceita, 16 MiB + 1 byte é recusada pela API, envelope acima
+  de 24 MiB recebe 413. A API recusa o 21º anexo da mesma mensagem.
+- A UI limita a seleção de 21 arquivos a 20 e exibe erro de tamanho antes de enviar.
+- Estados de atenção vêm do servidor. Abrir sessão/detalhe reconhece somente a
+  completion_seq exibida; o CLI vê o reconhecimento, e reconhecer uma conclusão
+  antiga não apaga uma nova.
+- Overflow horizontal zero e botões visíveis >=44 px em list/chat/detail nas
+  larguras 1440/390. Exceções de runtime e respostas HTTP iniciais são coletadas.
+- Clipboard real, Enter sem envio, botão/Ctrl+Enter explícitos recusados pelo
+  agente bloqueado, rascunho preservado, desconexão/retry. Falhas induzidas de
+  401/offline ficam separadas da coleta inicial sem erros.
 
-- `node --test src/ide/static/test/*.test.mjs`: 17 passaram, zero falhas.
-- `cargo test --offline --locked -p mercury ide:: -- --test-threads=1`: 24 passaram.
-- `cargo fmt --all --check`: passou.
-- `cargo clippy --offline --locked -p mercury --all-targets -- -D warnings`: passou.
-- `cargo build --offline --locked` e `git diff --check`: passaram.
-- Chrome headless: 1440 px com colunas 340/740/360 px; 390 px com uma coluna.
-  Overflow horizontal medido: zero nas três vistas; nenhum botão visível menor
-  que 44 px; console e respostas de rede iniciais sem erros. Cópia, Enter sem
-  envio, recusa real do prompt explícito, token inválido e retry passaram.
+## Limites explícitos
 
-## Limites e integração pendente
-
-- Esta branch preserva o contrato HTTP Rust existente, exceto pelas rotas de
-  `lib.js` e favicon vazio (204). Na base atual `attachment.stage` não está na
-  allowlist da IDE e o limite HTTP ainda é 256 KiB. O cliente faz o POST real
-  com `data_base64`, `message_id`, workspace/agente e apresenta a recusa, mas o
-  upload de imagem até 16 MiB precisa da alteração de backend do integrador.
-  O smoke não declara sucesso de staging nesta base.
-- O servidor de staging aceita imagens, não qualquer documento. Arquivos não
-  suportados têm de ser recusados pelo servidor e ficam em erro no composer.
-- O formato de anexos usa exatamente `attachment.paste_text`. Não há método
-  exposto para ler `[attachments]` para caminhos arbitrários colados: esses
-  seguem o formato padrão testado no cliente e os controles locais editáveis.
-- Voz na IDE está indisponível de propósito. Nenhum microfone é aberto, nenhuma
-  transcrição é simulada. O botão informa que o ditado está na TUI
-  (`prefix+shift+v`); Copiar rascunho funciona sem captura de áudio na IDE.
-- Aprovações, fila e configuração de modelo do mockup não possuem contrato de
-  mutação nesta API. O painel mostra dados reais do agente e orienta decidir
-  permissões na TUI, sem simular sucesso ou enviar teclas cruas.
-- Migração cookie HttpOnly: a fronteira de autenticação é `api()`, com
-  `credentials: 'same-origin'`, `X-Mercury-Requested: 1` e fallback fragmento/Bearer.
-  Reexecutar os testes Rust/Chrome depois da integração do contrato de auth.
+- Staging aceita imagens PNG/JPEG/GIF/WebP/BMP, não documentos arbitrários.
+- Anexos usam exatamente attachment.paste_text e a configuração do servidor.
+  Caminhos arbitrários colados usam o formato padrão testado e controles locais;
+  não há API para consultar sua configuração de formatação.
+- Voz está indisponível na IDE. Nenhum microfone/provedor/transcrição é simulado.
+  O botão explica a disponibilidade na TUI; copiar rascunho não captura áudio.
+- A fila e os perfis de lançamento existem no servidor/CLI, não nesta UI. Métodos
+  queue não são adicionados à allowlist HTTP. Perfis não concedem permissões nem
+  modificam agentes em execução. Aprovações continuam no terminal, sem teclas cruas.
+- O smoke é local com estados sintéticos: não prova execução com Claude/Codex,
+  identidade de conversa, microfone real, publicação ou configuração pessoal.

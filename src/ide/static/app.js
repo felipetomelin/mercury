@@ -3,14 +3,11 @@ import { STATES, buildSessions, groupByUrgency, formatPastePath, relativeInside,
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-let token = new URLSearchParams(location.hash.slice(1)).get('token');
-if (location.hash) history.replaceState(null, '', location.pathname);
+// The HttpOnly session cookie is established only by the entry URL /?t=.
 
-// Única fronteira de autenticação. Cookie HttpOnly é o caminho principal;
-// fragmento/Bearer continua como fallback para servidores anteriores.
+// Única fronteira de autenticação: cookie HttpOnly e cabeçalho CSRF.
 async function api(path, options = {}) {
-  const headers = { 'X-Mercury-Requested': '1', ...(options.body ? { 'Content-Type': 'application/json' } : {}) };
-  if (token) headers.Authorization = 'Bearer ' + token;
+  const headers = { 'X-Mercury-IDE': '1', ...(options.body ? { 'Content-Type': 'application/json' } : {}) };
   const response = await fetch(path, { ...options, credentials: 'same-origin', headers });
   if (!response.ok) {
     const error = new Error('HTTP ' + response.status);
@@ -56,7 +53,18 @@ function mark(key) {
   const st = STATES[key];
   return el('span', { class: 'g ' + st.cls, 'aria-hidden': 'true' }, st.glyph);
 }
+async function acknowledgeDisplayed() {
+  const session = current();
+  if (session?.state !== 'finished_unseen' || session.completionSeq == null) return;
+  try {
+    await rpc('attention.mark_seen', { pane_id: session.id, completion_seq: session.completionSeq });
+    refresh();
+  } catch (error) {
+    if (error.status === 401) { S.ui = 'token'; render(); }
+  }
+}
 function setView(view) {
+  if (view === 'detail') acknowledgeDisplayed();
   S.view = view;
   $('#app').dataset.view = view;
   $$('.mnav button').forEach((b) => b.setAttribute('aria-current', b.dataset.view === view ? 'page' : 'false'));
@@ -155,7 +163,7 @@ function gate() {
     event.preventDefault();
     const value = $('#tok').value.trim();
     if (!value) { $('#tokm').textContent = 'Cole o token para validar.'; return; }
-    token = value; S.ui = 'loading'; refresh();
+    location.assign('/?t=' + encodeURIComponent(value));
   };
   return el('div', { class: 'gate' }, el('h2', {}, 'Token inválido ou expirado'), el('p', {}, 'O servidor local recusou o acesso (401). Abra de novo a URL impressa por mercury ide, ou cole o token abaixo.'), form);
 }
@@ -348,7 +356,7 @@ async function copy() {
   let ok = false; try { ok = document.execCommand('copy'); } catch (_) {} area.remove();
   flash(ok ? 'Rascunho copiado. Cole onde quiser.' : 'Não foi possível copiar. Selecione o texto e copie manualmente.');
 }
-$('#rows').onclick = (e) => { const row = e.target.closest('.row'); if (!row || S.busy) return; save(); S.selected = row.dataset.id; setView('chat'); render(); readOutput(); };
+$('#rows').onclick = (e) => { const row = e.target.closest('.row'); if (!row || S.busy) return; save(); S.selected = row.dataset.id; setView('chat'); render(); readOutput(); acknowledgeDisplayed(); };
 $('#rows').onkeydown = (e) => { if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return; const rows = $$('.row'); const i = rows.indexOf(document.activeElement); if (i < 0) return; e.preventDefault(); rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))].focus(); };
 $('.mnav').onclick = (e) => { const b = e.target.closest('button'); if (b) setView(b.dataset.view); };
 $('#tabs').onclick = (e) => { const tab = e.target.closest('.tab'); if (tab) { S.tab = tab.dataset.tab; renderPanel(); } };

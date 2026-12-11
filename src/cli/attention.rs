@@ -48,7 +48,7 @@ pub(super) fn run_attention_command(args: &[String]) -> std::io::Result<i32> {
     }
     if args.mark_seen {
         if entries.server_seen {
-            let response = mark_seen(&send)?;
+            let response = mark_seen(&send, &entries.entries)?;
             if response.get("error").is_some() {
                 eprintln!("{}", serde_json::to_string(&response)?);
                 return Ok(1);
@@ -60,14 +60,27 @@ pub(super) fn run_attention_command(args: &[String]) -> std::io::Result<i32> {
     Ok(0)
 }
 
-fn mark_seen(send: &dyn Fn(&Request) -> std::io::Result<Value>) -> std::io::Result<Value> {
-    send(&Request {
-        id: "cli:attention:mark_seen".into(),
-        method: Method::AttentionMarkSeen(AttentionMarkSeenParams {
-            pane_id: None,
-            all: true,
-        }),
-    })
+fn mark_seen(
+    send: &dyn Fn(&Request) -> std::io::Result<Value>,
+    entries: &[AttentionEntry],
+) -> std::io::Result<Value> {
+    for entry in entries {
+        let Some(seq) = entry.completion_seq else {
+            continue;
+        };
+        let response = send(&Request {
+            id: "cli:attention:mark_seen".into(),
+            method: Method::AttentionMarkSeen(AttentionMarkSeenParams {
+                pane_id: Some(entry.pane_id.clone()),
+                all: false,
+                completion_seq: Some(seq),
+            }),
+        })?;
+        if response.get("error").is_some() {
+            return Ok(response);
+        }
+    }
+    Ok(serde_json::json!({"result":{"type":"ok"}}))
 }
 
 struct Fetch {
@@ -185,24 +198,23 @@ mod tests {
     }
 
     #[test]
-    fn mark_seen_sends_all_to_the_server() {
+    fn mark_seen_sends_only_the_displayed_sequence_to_the_server() {
         let send = |request: &Request| {
             assert_eq!(request.id, "cli:attention:mark_seen");
             assert_eq!(
                 request.method,
                 Method::AttentionMarkSeen(AttentionMarkSeenParams {
-                    pane_id: None,
-                    all: true,
+                    pane_id: Some("p1".into()),
+                    all: false,
+                    completion_seq: Some(3),
                 })
             );
             Ok(
                 serde_json::json!({"id": request.id, "result": {"type": "attention_list", "entries": []}}),
             )
         };
-        assert!(mark_seen(&send).unwrap()["result"]["entries"]
-            .as_array()
-            .unwrap()
-            .is_empty());
+        let entry = serde_json::from_value(entry_json()).unwrap();
+        assert!(mark_seen(&send, &[entry]).unwrap().get("error").is_none());
     }
 
     #[test]
