@@ -166,6 +166,7 @@ export function buildSessions(snapshot, entries) {
     return {
       id: agent.pane_id,
       terminalId: agent.terminal_id,
+      completionSeq: entry?.completion_seq ?? null,
       name: agent.name || agent.title || agent.display_agent || agent.agent || agent.pane_id,
       agent: agent.display_agent || agent.agent || "agente",
       agentKind: agent.agent || null,

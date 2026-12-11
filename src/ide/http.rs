@@ -228,6 +228,7 @@ pub fn read_head(stream: &mut TcpStream, max: usize) -> Result<Head, Response> {
             "authorization",
             "cookie",
             "content-length",
+            "x-mercury-ide",
         ];
         if unique.contains(&name.as_str()) && headers.iter().any(|(key, _)| *key == name) {
             return Err(bad_request());

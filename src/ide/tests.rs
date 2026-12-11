@@ -189,6 +189,8 @@ fn method_outside_allowlist_is_403_and_never_reaches_backend() {
         "workspace.close",
         "events.subscribe",
         "agentx.list",
+        "queue.enqueue",
+        "queue.list",
         "cron",
         "",
     ] {
@@ -232,6 +234,29 @@ fn oversized_body_is_413() {
     let (status, _, _) = h.rpc(&h.good_headers(), &body);
     assert_eq!(status, 413);
     assert!(h.backend.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn attachment_upload_has_a_specific_large_body_limit() {
+    use base64::Engine as _;
+    let h = Harness::new();
+    let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+    data.resize(16 * 1024 * 1024, 0);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(data);
+    let body = json!({"id":"large", "method":"attachment.stage", "params":{
+        "message_id":"large", "name":"large.png", "data_base64": encoded
+    }})
+    .to_string();
+    assert!(body.len() > MAX_BODY_BYTES);
+    let mut headers = h.cookie_headers();
+    headers.push(("X-Mercury-IDE", "1".into()));
+    assert_eq!(h.rpc(&headers, &body).0, 200);
+    assert_eq!(h.backend.calls.lock().unwrap().len(), 1);
+    let ordinary = json!({"id":"large", "method":"agent.prompt", "params":{"text":"x".repeat(MAX_BODY_BYTES)}}).to_string();
+    assert_eq!(h.rpc(&headers, &ordinary).0, 413);
+    let head = format!("POST /api/rpc HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n", h.host(), h.server.token(), super::MAX_ATTACHMENT_BODY_BYTES + 1);
+    assert_eq!(h.raw(head.as_bytes()).0, 413);
+    assert_eq!(h.backend.calls.lock().unwrap().len(), 1);
 }
 
 #[test]
@@ -316,6 +341,8 @@ fn pages_and_api_without_token_are_401() {
         "/",
         "/app.js",
         "/style.css",
+        "/lib.js",
+        "/favicon.ico",
         "/api/attention",
         "/api/events",
     ] {
@@ -395,6 +422,9 @@ fn cookie_alone_cannot_post_rpc_but_with_custom_header_or_bearer_can() {
     assert_eq!(status, 403);
     assert!(h.backend.calls.lock().unwrap().is_empty());
 
+    headers.push(("X-Mercury-IDE", "0".to_string()));
+    assert_eq!(h.rpc(&headers, SNAPSHOT).0, 403);
+    headers.pop();
     headers.push(("X-Mercury-IDE", "1".to_string()));
     assert_eq!(h.rpc(&headers, SNAPSHOT).0, 200);
 
@@ -461,7 +491,7 @@ fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
     // Rótulos de estado: forma + palavra.
     let js = &assets[3];
     assert!(assets[1].contains("credentials: 'same-origin'"));
-    assert!(assets[1].contains("X-Mercury-Requested"));
+    assert!(assets[1].contains("X-Mercury-IDE"));
     assert!(assets[1].contains("attachment.stage"));
     assert!(assets[1].contains("agent.prompt"));
     for label in [

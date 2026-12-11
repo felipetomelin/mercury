@@ -1740,6 +1740,15 @@
             "all": {
               "type": "boolean"
             },
+            "completion_seq": {
+              "description": "Acknowledge only the completion actually displayed, not a newer one.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "pane_id": {
               "type": [
                 "string",

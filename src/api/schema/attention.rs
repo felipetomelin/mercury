@@ -8,4 +8,7 @@ pub struct AttentionMarkSeenParams {
     pub pane_id: Option<String>,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub all: bool,
+    /// Acknowledge only the completion actually displayed, not a newer one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_seq: Option<u64>,
 }
