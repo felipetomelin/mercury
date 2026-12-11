@@ -20,6 +20,17 @@ impl App {
             Ok(resolved) => resolved,
             Err(error) => return encode_error_body(id, self.agent_target_error_body(error)),
         };
+        if params
+            .expected_terminal_id
+            .as_ref()
+            .is_some_and(|expected| expected != &resolved.terminal_id)
+        {
+            return encode_error(
+                id,
+                "queue_target_changed",
+                "queue target changed; refresh before enqueue",
+            );
+        }
         let Some(pane) = self.public_pane_id(resolved.ws_idx, resolved.pane_id) else {
             return encode_error(id, "queue_target_missing", "queue target missing");
         };

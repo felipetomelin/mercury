@@ -4429,6 +4429,13 @@
         },
         "QueueEnqueueParams": {
           "properties": {
+            "expected_terminal_id": {
+              "description": "Reject enqueue if the displayed pane now owns another terminal.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "target": {
               "type": "string"
             },

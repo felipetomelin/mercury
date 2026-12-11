@@ -39,6 +39,11 @@ button{cursor:pointer}
 .ib:hover{color:var(--text);background:var(--sel)}
 .ib.x{font-size:20px;line-height:1}
 
+.queue{border-top:1px solid var(--line);margin-top:12px;padding-top:8px;overflow-wrap:anywhere}
+.queue ol{padding-left:22px}
+.queue li{margin-bottom:14px}
+.queue-text{white-space:pre-wrap;overflow-wrap:anywhere}
+
 /* conexão */
 .banner{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:6px 16px;border-bottom:1px solid var(--need);background:var(--panel)}
 .banner .t{flex:1;min-width:24ch}

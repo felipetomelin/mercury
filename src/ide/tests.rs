@@ -106,6 +106,37 @@ impl Harness {
     }
 }
 
+#[test]
+fn queue_methods_require_auth_csrf_and_keep_the_ordinary_body_budget() {
+    let h = Harness::new();
+    for method in [
+        "queue.enqueue",
+        "queue.list",
+        "queue.pause",
+        "queue.resume",
+        "queue.cancel",
+    ] {
+        let body = json!({"id":"q", "method":method,"params":{"queue_id":"queue-1"}}).to_string();
+        assert_eq!(h.rpc(&[("Host", h.host())], &body).0, 401);
+        assert_eq!(h.rpc(&h.cookie_headers(), &body).0, 403);
+        let mut headers = h.cookie_headers();
+        headers.push(("X-Mercury-IDE", "1".into()));
+        assert_eq!(h.rpc(&headers, &body).0, 200, "{method}");
+        let huge = json!({"id":"q", "method":method,"params":{"text":"x".repeat(MAX_BODY_BYTES)}})
+            .to_string();
+        assert_eq!(h.rpc(&headers, &huge).0, 413);
+    }
+    assert_eq!(h.backend.calls.lock().unwrap().len(), 5);
+    assert_eq!(
+        h.rpc(
+            &h.good_headers(),
+            r#"{"id":"q","method":"queue.retry","params":{}}"#
+        )
+        .0,
+        403
+    );
+}
+
 const SNAPSHOT: &str = r#"{"id":"1","method":"session.snapshot","params":{}}"#;
 
 #[test]

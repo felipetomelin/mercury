@@ -192,6 +192,16 @@ export function groupByUrgency(sessions) {
   })).filter((group) => group.items.length > 0);
 }
 
+export function queueItemState(state) {
+  const labels = { queued: 'Na fila', sending: 'Submetendo', sent: 'Submetida à PTY', cancelled: 'Cancelada', failed: 'Falhou — sem reenvio automático' };
+  return { label: Object.hasOwn(labels, state) ? labels[state] : 'Estado desconhecido', cancellable: state === 'queued' };
+}
+
+// Fix the displayed destination before starting an asynchronous enqueue.
+export function queueRequest(session, text) {
+  return { target: session.id, expected_terminal_id: session.terminalId, text };
+}
+
 export function makeMessageId(random) {
   let id = "m";
   for (let i = 0; i < 16; i += 1) id += Math.floor(random() * 36).toString(36);

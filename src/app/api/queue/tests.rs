@@ -55,6 +55,7 @@ async fn queue_api_dispatches_only_idle_ready_through_agent_prompt() {
         Method::QueueEnqueue(QueueEnqueueParams {
             target: public,
             text: "hello".into(),
+            expected_terminal_id: Some(terminal_id.to_string()),
         }),
     );
     let id = response["result"]["queues"][0]["id"]
@@ -116,6 +117,28 @@ async fn queue_api_dispatches_only_idle_ready_through_agent_prompt() {
         Method::QueueList(QueueListParams { queue_id: Some(id) }),
     );
     assert_eq!(listed["result"]["queues"][0]["items"][0]["state"], "sent");
+}
+
+#[tokio::test]
+async fn queue_enqueue_rejects_a_replaced_displayed_terminal() {
+    let mut app = app();
+    let pane = app.state.workspaces[0].tabs[0].root_pane;
+    let terminal_id = app.state.workspaces[0].terminal_id(pane).unwrap().clone();
+    app.state
+        .terminals
+        .get_mut(&terminal_id)
+        .unwrap()
+        .set_detected_state(Some(Agent::Claude), AgentState::Working);
+    let target = app.public_pane_id(0, pane).unwrap();
+    let method: Method = serde_json::from_value(serde_json::json!({
+        "method":"queue.enqueue", "params":{
+            "target":target, "text":"keep my draft", "expected_terminal_id":"replaced-terminal"
+        }
+    }))
+    .unwrap();
+    let response = api(&mut app, method);
+    assert_eq!(response["error"]["code"], "queue_target_changed");
+    assert!(app.message_queues.list(None).is_empty());
 }
 
 #[tokio::test]

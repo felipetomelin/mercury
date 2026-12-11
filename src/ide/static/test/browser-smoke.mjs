@@ -135,6 +135,61 @@ try {
  await cmd('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2});
  await until(()=>prompts.length===2);
  console.log('clipboard real, Enter newline, explicit button/Ctrl+Enter rejected by blocked synthetic agent, draft retained: PASS');
+ // Explicit queue UI, real HTTP/socket backend, synthetic working pi only.
+ assert.equal(await evaluate(`!!document.querySelector('#enqueue')`), true);
+ await until(()=>evaluate(`!document.querySelector('#msg').disabled`));
+ const queuePane = panes.working;
+ const staleTarget = await httpRpc('queue.enqueue',{target:queuePane,text:'never enqueue stale target',expected_terminal_id:'replaced-terminal'});
+ assert.equal(staleTarget.data.error.code,'queue_target_changed');
+ assert.equal((await socketCall('queue.list')).result.queues.length,0);
+ await evaluate(`document.querySelector('.row[data-id="${queuePane}"]').click()`);
+ const setDraft = async text => evaluate(`(() => {const m=document.querySelector('#msg');m.value=${JSON.stringify(text)};m.dispatchEvent(new Event('input'));})()`);
+ await setDraft('queue first');
+ await evaluate(`document.querySelector('#enqueue').click()`);
+ const queue = await until(async () => (await socketCall('queue.list')).result.queues.find(q=>q.pane_id===queuePane));
+ assert.equal(queue.items[0].text,'queue first'); assert.equal(queue.items[0].state,'queued');
+ await until(()=>evaluate(`document.querySelector('#msg').value === ''`));
+ assert.equal(await evaluate(`Object.keys(localStorage).some(k=>k.startsWith('mercury-draft:'))`),false);
+ await evaluate(`document.querySelector('.mnav [data-view="detail"]').click();document.querySelector('#tab-info').click();document.querySelector('#tab-info').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));`);
+ assert.equal(await evaluate(`document.querySelector('#tab-queue').getAttribute('aria-selected')`),'true');
+ await evaluate(`document.querySelector('#tab-queue').click()`);
+ await until(()=>evaluate(`!!document.querySelector('[data-queue-action="pause"]')`));
+ // Hold an older real list response across the explicit mutation.
+ await evaluate(`(() => {const original=window.fetch;window.holdOneQueueRead=true;window.fetch=async(...args)=>{const response=await original(...args);if(window.holdOneQueueRead && args[1]?.body && JSON.parse(args[1].body).method==='queue.list'){window.holdOneQueueRead=false;window.queueReadHeld=true;await new Promise(resolve=>window.releaseQueueRead=resolve);window.queueReadReleased=true;}return response;};})()`);
+ await until(()=>evaluate(`window.queueReadHeld === true`));
+ await evaluate(`document.querySelector('[data-queue-action="pause"]').click()`);
+ await until(async()=>(await socketCall('queue.list',{queue_id:queue.id})).result.queues[0].paused);
+ await until(()=>evaluate(`!!document.querySelector('[data-queue-action="resume"]')`));
+ await evaluate(`window.releaseQueueRead()`);
+ await until(()=>evaluate(`window.queueReadReleased === true`));
+ await new Promise(r=>setTimeout(r,100));
+ assert.equal(await evaluate(`!!document.querySelector('[data-queue-action="resume"]')`),true);
+ await evaluate(`document.querySelector('.mnav [data-view="chat"]').click()`);
+ await setDraft('queue second'); await evaluate(`document.querySelector('#enqueue').click()`);
+ await until(async()=>(await socketCall('queue.list',{queue_id:queue.id})).result.queues[0].items.length===2);
+ await evaluate(`document.querySelector('.mnav [data-view="detail"]').click()`);
+ await until(()=>evaluate(`!!document.querySelector('[data-queue-action="resume"]')`));
+ await evaluate(`document.querySelector('[data-queue-action="resume"]').click()`);
+ await until(async()=>!(await socketCall('queue.list',{queue_id:queue.id})).result.queues[0].paused);
+ await until(()=>evaluate(`document.querySelectorAll('[data-queue-action="cancel"]').length===2`));
+ await evaluate(`document.querySelector('[data-queue-action="cancel"]').click()`);
+ await until(async()=>(await socketCall('queue.list',{queue_id:queue.id})).result.queues[0].items[0].state==='cancelled');
+ assert.equal((await httpRpc('queue.cancel',{queue_id:queue.id,item_id:queue.items[0].id})).data.error.code,'queue_rejected');
+ for(const width of [1440,390]) {
+  await cmd('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+  const m=await evaluate(`({overflow:Math.max(0,document.documentElement.scrollWidth-innerWidth),small:[...document.querySelectorAll('button')].filter(e=>e.getClientRects().length).filter(e=>e.getBoundingClientRect().width<44||e.getBoundingClientRect().height<44).map(e=>e.textContent)})`);
+  assert.equal(m.overflow,0);assert.deepEqual(m.small,[]);
+ }
+ // An uncertain enqueue failure must retain the draft, without an automatic retry.
+ await evaluate(`document.querySelector('.mnav [data-view="chat"]').click()`);
+ await setDraft('invalid control\u001b'); await evaluate(`document.querySelector('#enqueue').click()`);
+ await until(()=>evaluate(`document.querySelector('#alerts').textContent.includes('Falha ao enfileirar')`));
+ assert.equal(await evaluate(`document.querySelector('#msg').value`),'invalid control\u001b');
+ await new Promise(r=>setTimeout(r,3200));
+ assert.equal((await socketCall('queue.list',{queue_id:queue.id})).result.queues[0].items.length,2);
+ assert.equal(prompts.length,2);
+ assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
+ console.log('queue explicit enqueue, pinned terminal, list, pause/resume, queued-only cancel, failed draft retention, memory-only and responsive controls: PASS');
  await cmd('Page.navigate',{url:'about:blank'});
  await cmd('Network.clearBrowserCookies');
  await cmd('Page.navigate',{url:new URL(url).origin+'/?t=invalid'});

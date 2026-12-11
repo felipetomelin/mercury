@@ -76,6 +76,11 @@ const ALLOWED_METHODS: &[&str] = &[
     "agent.rename",
     "agent.start",
     "agent.prompt",
+    "queue.enqueue",
+    "queue.list",
+    "queue.pause",
+    "queue.resume",
+    "queue.cancel",
     "attachment.stage",
     "agent.wait",
 ];

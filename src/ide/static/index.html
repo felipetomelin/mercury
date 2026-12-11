@@ -11,7 +11,7 @@
 <a class="skip" href="#msg">Ir para o composer</a>
 
 <div class="banner" id="conn" role="alert" hidden>
-  <span class="t"><span class="g need" aria-hidden="true">&times;</span> <b class="need">Sem conexão com o servidor local.</b> <span id="connNote">Os dados abaixo podem estar velhos. Seu rascunho está salvo neste navegador.</span></span>
+  <span class="t"><span class="g need" aria-hidden="true">&times;</span> <b class="need">Sem conexão com o servidor local.</b> <span id="connNote">Os dados abaixo podem estar velhos. Seu rascunho continua na memória desta página.</span></span>
   <button class="btn" type="button" id="retry">Tentar de novo</button>
 </div>
 
@@ -43,6 +43,7 @@
         <button class="btn mic" type="button" id="dictate" aria-disabled="true" aria-describedby="voiceNote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Ditar</span></button>
         <span class="sp"></span>
         <button class="btn" type="button" id="copy">Copiar rascunho</button>
+        <button class="btn" type="button" id="enqueue">Enfileirar</button>
         <button class="btn pri" type="submit" id="send">Enviar</button>
         <span class="why" id="why" aria-live="polite"></span>
       </div>
@@ -54,6 +55,7 @@
   <aside class="detail" id="detailPane" aria-label="Detalhes do agente">
     <div class="tabs" role="tablist" aria-label="Detalhes do agente" id="tabs">
       <button class="tab" role="tab" id="tab-info" aria-controls="tp" data-tab="info">Agente</button>
+      <button class="tab" role="tab" id="tab-queue" aria-controls="tp" data-tab="queue">Fila</button>
       <button class="tab" role="tab" id="tab-path" aria-controls="tp" data-tab="path">Caminho colado</button>
     </div>
     <div class="tp" id="tp" role="tabpanel"></div>

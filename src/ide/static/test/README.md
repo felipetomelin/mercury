@@ -57,8 +57,14 @@ Hooks de pi são explicitamente sintéticos, sem executar provedor. Exercita:
   não há API para consultar sua configuração de formatação.
 - Voz está indisponível na IDE. Nenhum microfone/provedor/transcrição é simulado.
   O botão explica a disponibilidade na TUI; copiar rascunho não captura áudio.
-- A fila e os perfis de lançamento existem no servidor/CLI, não nesta UI. Métodos
-  queue não são adicionados à allowlist HTTP. Perfis não concedem permissões nem
-  modificam agentes em execução. Aprovações continuam no terminal, sem teclas cruas.
+- **Enfileirar** é uma ação explícita separada de Enviar: somente texto digitado,
+  sem anexos/caminhos adicionados. A aba **Fila** lista destino pane/terminal,
+  estados, pausa/retoma e cancelamento apenas de queued. Os cinco métodos queue
+  necessários passam pela mesma autenticação/CSRF e limite HTTP ordinário.
+- Falha preserva o rascunho e pede conferência antes de nova tentativa manual.
+  Fila e rascunhos ficam somente em memória; localStorage mantém apenas tema.
+- Não há UI de lançamento: perfis continuam no servidor/CLI, sem seletor fictício.
+  Perfis não concedem permissões nem modificam agentes em execução. Aprovações
+  continuam no terminal, sem teclas cruas.
 - O smoke é local com estados sintéticos: não prova execução com Claude/Codex,
   identidade de conversa, microfone real, publicação ou configuração pessoal.

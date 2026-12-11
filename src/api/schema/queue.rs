@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 pub struct QueueEnqueueParams {
     pub target: String,
     pub text: String,
+    /// Reject enqueue if the displayed pane now owns another terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_terminal_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
