@@ -61,6 +61,14 @@ impl Response {
         }
     }
 
+    pub fn css(body: &str) -> Self {
+        Self {
+            status: 200,
+            content_type: "text/css; charset=utf-8",
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
     pub fn json(status: u16, value: &Value) -> Self {
         Self {
             status,
