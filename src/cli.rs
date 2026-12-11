@@ -28,6 +28,7 @@ mod attention;
 mod completion;
 mod cron;
 mod history;
+mod ide;
 mod integration;
 mod knowledge;
 mod learn;
@@ -119,6 +120,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         }
         "api" => api::run_api_command(&args[2..])?,
         "attention" => attention::run_attention_command(&args[2..])?,
+        "ide" => ide::run_ide_command(&args[2..])?,
         "status" => status::run_status_command(&args[2..])?,
         "statusline" => statusline::run_statusline_command(&args[2..])?,
         "completion" | "completions" => completion::run_completion_command(&args[2..])?,

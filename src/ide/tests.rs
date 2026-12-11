@@ -1,0 +1,407 @@
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use super::{Backend, EventLines, IdeConfig, IdeServer, MAX_BODY_BYTES};
+
+#[derive(Default)]
+struct FakeBackend {
+    calls: Mutex<Vec<Value>>,
+}
+
+impl Backend for FakeBackend {
+    fn call(&self, request: Value) -> std::io::Result<Value> {
+        self.calls.lock().unwrap().push(request.clone());
+        Ok(json!({"id": request["id"], "result": {"type": "fake"}}))
+    }
+
+    fn subscribe(&self, _subscriptions: Value) -> std::io::Result<EventLines> {
+        let lines = vec![
+            Ok(r#"{"result":{"type":"subscription_started"}}"#.to_string()),
+            Ok(r#"{"event":"workspace_renamed"}"#.to_string()),
+        ];
+        Ok(Box::new(lines.into_iter()))
+    }
+}
+
+struct Harness {
+    server: IdeServer,
+    backend: Arc<FakeBackend>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let backend = Arc::new(FakeBackend::default());
+        let server = IdeServer::start(IdeConfig::loopback(0), backend.clone()).unwrap();
+        Self { server, backend }
+    }
+
+    fn addr(&self) -> SocketAddr {
+        self.server.addr()
+    }
+
+    fn host(&self) -> String {
+        format!("127.0.0.1:{}", self.addr().port())
+    }
+
+    fn origin(&self) -> String {
+        format!("http://{}", self.host())
+    }
+
+    /// Sends raw bytes and returns (status, lowercase-header block, body).
+    fn raw(&self, request: &[u8]) -> (u16, String, String) {
+        let mut stream = TcpStream::connect(self.addr()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        // The server may answer and close before reading everything (413/431).
+        let _ = stream.write_all(request);
+        let mut out = Vec::new();
+        let _ = stream.read_to_end(&mut out);
+        let text = String::from_utf8_lossy(&out).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        (status, head.to_lowercase(), body.to_string())
+    }
+
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, String)],
+        body: &str,
+    ) -> (u16, String, String) {
+        let mut req = format!("{method} {path} HTTP/1.1\r\n");
+        for (name, value) in headers {
+            req.push_str(&format!("{name}: {value}\r\n"));
+        }
+        req.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+        self.raw(req.as_bytes())
+    }
+
+    fn good_headers(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("Host", self.host()),
+            ("Origin", self.origin()),
+            ("Authorization", format!("Bearer {}", self.server.token())),
+        ]
+    }
+
+    fn rpc(&self, headers: &[(&str, String)], body: &str) -> (u16, String, String) {
+        self.request("POST", "/api/rpc", headers, body)
+    }
+}
+
+const SNAPSHOT: &str = r#"{"id":"1","method":"session.snapshot","params":{}}"#;
+
+#[test]
+fn missing_token_is_401() {
+    let h = Harness::new();
+    let headers = vec![("Host", h.host()), ("Origin", h.origin())];
+    let (status, _, _) = h.rpc(&headers, SNAPSHOT);
+    assert_eq!(status, 401);
+    assert!(h.backend.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn wrong_token_is_401() {
+    let h = Harness::new();
+    let headers = vec![
+        ("Host", h.host()),
+        ("Origin", h.origin()),
+        ("Authorization", "Bearer nope".to_string()),
+    ];
+    let (status, _, _) = h.rpc(&headers, SNAPSHOT);
+    assert_eq!(status, 401);
+    assert!(h.backend.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn token_with_correct_prefix_but_longer_is_401() {
+    let h = Harness::new();
+    let headers = vec![
+        ("Host", h.host()),
+        ("Authorization", format!("Bearer {}x", h.server.token())),
+    ];
+    assert_eq!(h.rpc(&headers, SNAPSHOT).0, 401);
+}
+
+#[test]
+fn wrong_origin_is_403() {
+    let h = Harness::new();
+    for origin in ["http://evil.example", "null", "http://127.0.0.1:1"] {
+        let mut headers = h.good_headers();
+        headers[1] = ("Origin", origin.to_string());
+        let (status, _, _) = h.rpc(&headers, SNAPSHOT);
+        assert_eq!(status, 403, "origin {origin}");
+    }
+    assert!(h.backend.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn wrong_host_is_403_even_with_valid_token() {
+    let h = Harness::new();
+    for host in ["evil.example", "evil.example:80", "127.0.0.1:1"] {
+        let mut headers = h.good_headers();
+        headers[0] = ("Host", host.to_string());
+        let (status, _, _) = h.rpc(&headers, SNAPSHOT);
+        assert_eq!(status, 403, "host {host}");
+    }
+    // Missing Host header entirely.
+    let (status, _, _) = h.raw(b"GET / HTTP/1.1\r\n\r\n");
+    assert_eq!(status, 403);
+    assert!(h.backend.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn localhost_host_and_origin_are_accepted() {
+    let h = Harness::new();
+    let port = h.addr().port();
+    let headers = vec![
+        ("Host", format!("localhost:{port}")),
+        ("Origin", format!("http://localhost:{port}")),
+        ("Authorization", format!("Bearer {}", h.server.token())),
+    ];
+    assert_eq!(h.rpc(&headers, SNAPSHOT).0, 200);
+}
+
+#[test]
+fn method_outside_allowlist_is_403_and_never_reaches_backend() {
+    let h = Harness::new();
+    for method in [
+        "server.stop",
+        "pane.send_text",
+        "command.invoke",
+        "workspace.close",
+        "events.subscribe",
+        "agentx.list",
+        "cron",
+        "",
+    ] {
+        let body = json!({"id": "1", "method": method, "params": {}}).to_string();
+        let (status, _, _) = h.rpc(&h.good_headers(), &body);
+        assert_eq!(status, 403, "method {method:?}");
+    }
+    assert!(h.backend.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn malformed_rpc_body_is_400() {
+    let h = Harness::new();
+    for body in [
+        "not json",
+        "[]",
+        r#"{"id":"1"}"#,
+        r#"{"id":"1","method":3}"#,
+    ] {
+        assert_eq!(h.rpc(&h.good_headers(), body).0, 400, "body {body}");
+    }
+}
+
+#[test]
+fn unknown_route_is_404_and_wrong_verb_is_405() {
+    let h = Harness::new();
+    assert_eq!(h.request("GET", "/nope", &h.good_headers(), "").0, 404);
+    assert_eq!(h.request("GET", "/api/rpc", &h.good_headers(), "").0, 405);
+    for verb in ["PUT", "DELETE", "PATCH", "TRACE", "OPTIONS"] {
+        let (status, head, _) = h.request(verb, "/api/rpc", &h.good_headers(), "");
+        assert_eq!(status, 405, "{verb}");
+        assert!(!head.contains("access-control-"), "{verb}: {head}");
+    }
+    assert_eq!(h.request("POST", "/", &h.good_headers(), "").0, 405);
+}
+
+#[test]
+fn oversized_body_is_413() {
+    let h = Harness::new();
+    let body = "x".repeat(MAX_BODY_BYTES + 1);
+    let (status, _, _) = h.rpc(&h.good_headers(), &body);
+    assert_eq!(status, 413);
+    assert!(h.backend.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn chunked_transfer_encoding_is_refused() {
+    let h = Harness::new();
+    let req = format!(
+        "POST /api/rpc HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        h.host(),
+        h.server.token()
+    );
+    let (status, _, _) = h.raw(req.as_bytes());
+    assert!(status == 400 || status == 501, "status {status}");
+}
+
+#[test]
+fn oversized_headers_are_refused() {
+    let h = Harness::new();
+    let req = format!(
+        "GET / HTTP/1.1\r\nHost: {}\r\nX-Pad: {}\r\n\r\n",
+        h.host(),
+        "a".repeat(64 * 1024)
+    );
+    let (status, _, _) = h.raw(req.as_bytes());
+    assert_eq!(status, 431);
+}
+
+#[test]
+fn bind_outside_loopback_is_refused() {
+    for addr in ["0.0.0.0:0", "192.168.1.10:0", "[::]:0", "[::1]:0"] {
+        let config = IdeConfig {
+            bind: addr.parse().unwrap(),
+        };
+        let err = IdeServer::start(config, Arc::new(FakeBackend::default()))
+            .err()
+            .unwrap_or_else(|| panic!("{addr} must be refused"));
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{addr}");
+    }
+}
+
+#[test]
+fn allowed_method_reaches_backend_and_response_returns() {
+    let h = Harness::new();
+    for method in [
+        "session.snapshot",
+        "usage.snapshot",
+        "cron.list",
+        "history.search",
+        "knowledge.request",
+        "learn.list",
+        "route.preview",
+        "agent.list",
+    ] {
+        let body = json!({"id": "42", "method": method, "params": {}}).to_string();
+        let (status, head, resp) = h.rpc(&h.good_headers(), &body);
+        assert_eq!(status, 200, "{method}");
+        assert!(head.contains("application/json"));
+        let value: Value = serde_json::from_str(&resp).unwrap();
+        assert_eq!(value["id"], "42");
+        assert_eq!(value["result"]["type"], "fake");
+    }
+    let calls = h.backend.calls.lock().unwrap();
+    assert_eq!(calls.len(), 8);
+    assert_eq!(calls[0]["method"], "session.snapshot");
+}
+
+#[test]
+fn responses_have_no_cors_and_forbid_caching() {
+    let h = Harness::new();
+    let (status, head, _) = h.rpc(&h.good_headers(), SNAPSHOT);
+    assert_eq!(status, 200);
+    assert!(!head.contains("access-control-"), "{head}");
+    assert!(head.contains("cache-control: no-store"));
+    assert!(head.contains("x-content-type-options: nosniff"));
+    assert!(head.contains("content-security-policy"));
+}
+
+#[test]
+fn static_pages_need_no_token_but_host_is_checked() {
+    let h = Harness::new();
+    let headers = vec![("Host", h.host())];
+    let (status, head, body) = h.request("GET", "/", &headers, "");
+    assert_eq!(status, 200);
+    assert!(head.contains("text/html"));
+    assert!(body.contains("session.snapshot") || body.contains("app.js"));
+    let (status, head, body) = h.request("GET", "/app.js", &headers, "");
+    assert_eq!(status, 200);
+    assert!(head.contains("javascript"));
+    assert!(body.contains("session.snapshot"));
+    let bad = vec![("Host", "evil.example".to_string())];
+    assert_eq!(h.request("GET", "/", &bad, "").0, 403);
+}
+
+#[test]
+fn events_require_token_and_stream_backend_lines_as_sse() {
+    let h = Harness::new();
+    let path = "/api/events";
+    let no_token = vec![("Host", h.host())];
+    assert_eq!(h.request("GET", path, &no_token, "").0, 401);
+
+    let (status, head, body) = h.request("GET", path, &h.good_headers(), "");
+    assert_eq!(status, 200);
+    assert!(head.contains("text/event-stream"));
+    assert!(body.contains(r#"data: {"result":{"type":"subscription_started"}}"#));
+    assert!(body.contains(r#"data: {"event":"workspace_renamed"}"#));
+}
+
+#[test]
+fn token_is_random_per_session_and_not_logged_by_debug() {
+    let a = Harness::new();
+    let b = Harness::new();
+    assert_eq!(a.server.token().len(), 43);
+    assert_ne!(a.server.token(), b.server.token());
+    assert!(!format!("{:?}", a.server).contains(a.server.token()));
+}
+
+struct SnapshotBackend;
+
+impl Backend for SnapshotBackend {
+    fn call(&self, request: Value) -> std::io::Result<Value> {
+        assert_eq!(request["method"], "session.snapshot");
+        let agent = |pane: &str, status: &str| {
+            json!({
+                "terminal_id": format!("t-{pane}"), "agent_status": status,
+                "workspace_id": "w1", "tab_id": "w1:1", "pane_id": pane,
+                "focused": false, "revision": 1, "name": format!("agent-{pane}"),
+            })
+        };
+        Ok(
+            json!({"id": request["id"], "result": {"type": "session_snapshot", "snapshot": {
+                "version": "0", "protocol": 1, "workspaces": [], "tabs": [], "panes": [],
+                "layouts": [],
+                "agents": [agent("p1", "working"), agent("p2", "blocked")],
+            }}}),
+        )
+    }
+
+    fn subscribe(&self, _: Value) -> std::io::Result<EventLines> {
+        Ok(Box::new(std::iter::empty()))
+    }
+}
+
+#[test]
+fn attention_route_reuses_the_shared_attention_reducer() {
+    let server = IdeServer::start(IdeConfig::loopback(0), Arc::new(SnapshotBackend)).unwrap();
+    let h = Harness {
+        server,
+        backend: Arc::new(FakeBackend::default()),
+    };
+    let no_token = vec![("Host", h.host())];
+    assert_eq!(h.request("GET", "/api/attention", &no_token, "").0, 401);
+    let (status, _, body) = h.request("GET", "/api/attention", &h.good_headers(), "");
+    assert_eq!(status, 200);
+    let entries: Vec<Value> = serde_json::from_str(&body).unwrap();
+    assert_eq!(entries.len(), 2);
+    // Most urgent first: blocked ("precisa de você") before working.
+    assert_eq!(entries[0]["attention"], "needs_you");
+    assert_eq!(entries[0]["pane_id"], "p2");
+    assert_eq!(entries[1]["attention"], "working");
+}
+
+#[test]
+fn backend_failure_is_502_without_leaking_details() {
+    struct Down;
+    impl Backend for Down {
+        fn call(&self, _: Value) -> std::io::Result<Value> {
+            Err(std::io::Error::other("secret socket path /tmp/x"))
+        }
+        fn subscribe(&self, _: Value) -> std::io::Result<EventLines> {
+            Err(std::io::Error::other("secret"))
+        }
+    }
+    let server = IdeServer::start(IdeConfig::loopback(0), Arc::new(Down)).unwrap();
+    let h = Harness {
+        server,
+        backend: Arc::new(FakeBackend::default()),
+    };
+    let (status, _, body) = h.rpc(&h.good_headers(), SNAPSHOT);
+    assert_eq!(status, 502);
+    assert!(!body.contains("secret"));
+}
