@@ -168,6 +168,7 @@ pub struct AgentStartParams {
     pub name: String,
     pub kind: String,
     pub pane_id: String,
+    /// Agent argv, or exactly ["--mercury-profile", "NAME"] for a server-configured launch preset.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
     /// Startup timeout in milliseconds. Values must be greater than 3000 and at most 300000.

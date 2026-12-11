@@ -37,6 +37,7 @@ mod notification;
 mod pane;
 mod plugin;
 mod protocol_guard;
+mod queue;
 mod route;
 mod runtime;
 mod server;
@@ -126,6 +127,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "completion" | "completions" => completion::run_completion_command(&args[2..])?,
         "config" => run_config_command(&args[2..])?,
         "cron" => cron::run_cron_command(&args[2..])?,
+        "queue" => queue::run(&args[2..])?,
         "history" => history::run_history_command(&args[2..])?,
         "knowledge" => knowledge::run(&args[2..], false)?,
         "context" => knowledge::run(&args[2..], true)?,

@@ -11,6 +11,7 @@ mod layouts;
 mod learn;
 mod panes;
 pub(crate) mod plugins;
+mod queue;
 pub(super) mod responses;
 mod route;
 mod session;
@@ -1496,6 +1497,11 @@ impl App {
                     "learn inspection requires the headless server",
                 )
             }
+            Method::QueueEnqueue(params) => return self.handle_queue_enqueue(request.id, params),
+            method @ (Method::QueueList(_)
+            | Method::QueuePause(_)
+            | Method::QueueResume(_)
+            | Method::QueueCancel(_)) => return self.handle_queue(request.id, method),
             Method::CronPreview(params) => return self.handle_cron_preview(request.id, params),
             Method::CronAdd(params) => return self.handle_cron_add(request.id, params),
             Method::CronList(_) => return self.handle_cron_list(request.id),
