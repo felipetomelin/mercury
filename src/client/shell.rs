@@ -41,6 +41,11 @@ mod state;
 mod surface_patch;
 mod text_editor;
 mod usage_view;
+// No production entry point until capture and terminal identity are wired.
+#[cfg(test)]
+mod voice_draft;
+#[cfg(test)]
+mod voice_review;
 mod word_selection;
 mod worktrees;
 use text_editor::TextEditor;

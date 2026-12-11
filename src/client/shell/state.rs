@@ -1000,6 +1000,8 @@ pub(super) struct ClientCopyModeState {
 }
 
 pub(crate) struct ClientShellState {
+    #[cfg(test)]
+    pub(super) voice_review: super::voice_review::VoiceReview,
     pub(super) machine_diagnostics: super::machine_diagnostics::MachineDiagnostics,
     pub(super) config: ClientShellConfig,
     pub(super) snapshot: Option<Box<ClientShellSnapshot>>,
@@ -1187,6 +1189,8 @@ impl ClientShellState {
                 width_px: 1,
                 height_px: 1,
             },
+            #[cfg(test)]
+            voice_review: super::voice_review::VoiceReview::default(),
             popup_terminal_id: None,
             sidebar_collapsed,
             sidebar_collapsed_manual: preferences.sidebar_collapsed.is_some(),

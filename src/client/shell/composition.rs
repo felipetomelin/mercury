@@ -155,6 +155,10 @@ impl ClientShellState {
     ) -> Option<crate::client::frame_output::ComposedFrame> {
         self.last_composed_at = Some(std::time::Instant::now());
         self.selection_repaint_deadline = None;
+        #[cfg(test)]
+        if let Some(review) = self.voice_review.render(cols, rows, &self.config.palette) {
+            return Some(review.into());
+        }
         if self.view == ClientShellView::Usage {
             let now = std::time::Instant::now();
             if self

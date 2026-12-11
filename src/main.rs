@@ -31,6 +31,9 @@ mod ipc;
 mod kitty_graphics;
 mod layout;
 mod logging;
+#[cfg(target_os = "macos")]
+#[path = "voice/macos_capture.rs"]
+mod macos_capture;
 mod metadata_tokens;
 mod noninteractive_process;
 mod pane;

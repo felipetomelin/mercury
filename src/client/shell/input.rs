@@ -163,6 +163,10 @@ impl ClientShellState {
             outcome.repaint = true;
         }
         for event in events {
+            #[cfg(test)]
+            if self.voice_review.handle_input(&event, &mut outcome) {
+                continue;
+            }
             if self.handle_machine_badge_event(&event, &mut outcome) {
                 continue;
             }
