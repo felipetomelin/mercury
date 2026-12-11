@@ -33,6 +33,7 @@ pub(super) fn command() -> Command {
         .subcommand(update_command())
         .subcommand(status_command())
         .subcommand(attention_command())
+        .subcommand(ide_command())
         .subcommand(
             Command::new("statusline")
                 .about("Claude Code usage statusline bridge")
@@ -139,6 +140,13 @@ fn attention_command() -> Command {
     Command::new("attention")
         .about("Show agents that need you, are working, or finished unseen")
         .arg(json_flag())
+}
+
+fn ide_command() -> Command {
+    Command::new("ide")
+        .about("Serve the local web IDE on 127.0.0.1 and print its URL with a session token")
+        .arg(option("port", "PORT").help("Port to listen on (default: ephemeral)"))
+        .arg(flag("open").help("Open the URL in the default browser"))
 }
 
 fn status_command() -> Command {
