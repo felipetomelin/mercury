@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{agent_label, parse_agent_label, Agent};
 
 pub(crate) const MANIFEST_ENGINE_VERSION: u32 = 3;
-const DEFAULT_CATALOG_URL: &str = "https://mercury.dev/agent-detection/index.toml";
+const DEFAULT_CATALOG_URL: &str = crate::update::AGENT_DETECTION_CATALOG_URL;
 const CATALOG_URL_ENV: &str = "MERCURY_AGENT_DETECTION_MANIFEST_CATALOG_URL";
 const MAX_FETCH_BYTES: usize = 256 * 1024;
 
@@ -157,12 +157,36 @@ struct ManifestCatalog {
 struct ManifestCatalogAgent {
     id: String,
     path: String,
+    #[serde(default)]
+    sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CatalogAgent {
     agent: Agent,
     path: String,
+    sha256: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FeedWithCatalog {
+    agent_detection: Option<FeedCatalogPin>,
+}
+
+#[derive(Deserialize)]
+struct FeedCatalogPin {
+    sha256: String,
+}
+
+fn verify_sha256(what: &str, content: &str, expected: &str) -> Result<(), String> {
+    let expected = expected.trim().to_ascii_lowercase();
+    let actual = crate::checksum::bytes_sha256(content.as_bytes());
+    if actual != expected {
+        return Err(format!(
+            "{what} sha256 mismatch: expected {expected}, got {actual}"
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn auto_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
@@ -233,22 +257,42 @@ pub(crate) struct ManifestUpdateOutput {
 }
 
 pub(crate) fn check_and_update() -> Result<ManifestUpdateOutput, String> {
-    // Mercury has no hosted agent-detection catalog yet (fork of Mercury
-    // v0.9.3, no public distribution infra). Only run when a test/override
-    // explicitly points CATALOG_URL_ENV elsewhere; otherwise this is a no-op
-    // rather than a fetch against a fabricated or upstream-Mercury domain.
+    // An explicit override (tests, local mirrors) is used as-is, unpinned.
+    // The default source is the GitHub Releases feed, verified against the
+    // SHA-256 pinned in latest.json. Any failure is an Err: the caller keeps
+    // the bundled and previously committed manifests.
     if std::env::var(CATALOG_URL_ENV)
         .ok()
         .map(|value| !value.trim().is_empty())
         .unwrap_or(false)
     {
-        return check_and_update_from_url(&catalog_url());
+        return check_and_update_from_url(&catalog_url(), None, &fetch_text);
     }
-    Err("agent-detection catalog sync is disabled: Mercury has no hosted catalog yet".to_string())
+    check_release_catalog(&fetch_text)
 }
 
-fn check_and_update_from_url(url: &str) -> Result<ManifestUpdateOutput, String> {
-    let catalog = parse_catalog(&fetch_text(url)?)?;
+fn check_release_catalog(
+    fetch: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<ManifestUpdateOutput, String> {
+    let feed = fetch(crate::update::STABLE_UPDATE_MANIFEST_URL)?;
+    let feed: FeedWithCatalog =
+        serde_json::from_str(&feed).map_err(|err| format!("invalid update feed: {err}"))?;
+    let pin = feed
+        .agent_detection
+        .ok_or_else(|| "update feed does not pin an agent-detection catalog".to_string())?;
+    check_and_update_from_url(DEFAULT_CATALOG_URL, Some(&pin.sha256), fetch)
+}
+
+fn check_and_update_from_url(
+    url: &str,
+    pinned_sha256: Option<&str>,
+    fetch: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<ManifestUpdateOutput, String> {
+    let index = fetch(url)?;
+    if let Some(expected) = pinned_sha256 {
+        verify_sha256("catalog", &index, expected)?;
+    }
+    let catalog = parse_catalog(&index)?;
     let base_url = base_url(url)?;
     let mut status = load_status();
     let check_time = now_unix();
@@ -260,10 +304,18 @@ fn check_and_update_from_url(url: &str) -> Result<ManifestUpdateOutput, String> 
     for entry in catalog {
         let agent_id = agent_label(entry.agent).to_string();
         let manifest_url = join_url(&base_url, &entry.path)?;
-        match fetch_text(&manifest_url)
+        match fetch(&manifest_url)
             .map_err(|err| format!("fetch failed: {err}"))
-            .and_then(|content| process_agent_manifest(entry.agent, &content, check_time))
-        {
+            .and_then(|content| {
+                if pinned_sha256.is_some() {
+                    let expected = entry
+                        .sha256
+                        .as_deref()
+                        .ok_or_else(|| format!("catalog entry {agent_id} has no sha256"))?;
+                    verify_sha256(&format!("manifest {agent_id}"), &content, expected)?;
+                }
+                process_agent_manifest(entry.agent, &content, check_time)
+            }) {
             Ok(Some(commit)) => {
                 status.agents.insert(
                     agent_id,
@@ -392,6 +444,7 @@ fn parse_catalog(content: &str) -> Result<Vec<CatalogAgent>, String> {
         agents.push(CatalogAgent {
             agent,
             path: entry.path,
+            sha256: entry.sha256,
         });
     }
     Ok(agents)
@@ -1021,5 +1074,130 @@ path = "../codex.toml"
 "#
         )
         .is_err());
+    }
+    fn sha(content: &str) -> String {
+        crate::checksum::bytes_sha256(content.as_bytes())
+    }
+
+    fn fixture_feed(
+        index_pin: &str,
+        agent_pin: &str,
+        agent_body: &str,
+    ) -> impl Fn(&str) -> Result<String, String> {
+        let feed = format!(r#"{{"agent_detection":{{"sha256":"{index_pin}"}}}}"#);
+        let index = format!(
+            "schema_version = 1\n\n[[agents]]\nid = \"codex\"\npath = \"agent-detection-codex.toml\"\nsha256 = \"{agent_pin}\"\n"
+        );
+        let agent_body = agent_body.to_string();
+        move |url: &str| match url {
+            u if u == crate::update::STABLE_UPDATE_MANIFEST_URL => Ok(feed.clone()),
+            u if u == DEFAULT_CATALOG_URL => Ok(index.clone()),
+            u if u.ends_with("/agent-detection-codex.toml") => Ok(agent_body.clone()),
+            other => Err(format!("unexpected fixture url {other}")),
+        }
+    }
+
+    fn fixture_index(agent_pin: &str) -> String {
+        format!(
+            "schema_version = 1\n\n[[agents]]\nid = \"codex\"\npath = \"agent-detection-codex.toml\"\nsha256 = \"{agent_pin}\"\n"
+        )
+    }
+
+    #[test]
+    fn default_catalog_url_is_github_release_feed_not_mercury_dev() {
+        assert!(!DEFAULT_CATALOG_URL.contains("mercury.dev"));
+        assert!(DEFAULT_CATALOG_URL
+            .starts_with("https://github.com/felipetomelin/mercury/releases/latest/download/"));
+        assert!(DEFAULT_CATALOG_URL.ends_with("/agent-detection-index.toml"));
+        assert_eq!(
+            base_url(DEFAULT_CATALOG_URL).unwrap(),
+            "https://github.com/felipetomelin/mercury/releases/latest/download"
+        );
+    }
+
+    #[test]
+    fn pinned_catalog_commits_manifest_with_matching_hashes() {
+        with_state_dir("pinned-ok", || {
+            let body = remote_manifest("2026.1", "pinned-ok");
+            let index = fixture_index(&sha(&body));
+            let fetch = fixture_feed(&sha(&index), &sha(&body), &body);
+            let output = check_release_catalog(&fetch).unwrap();
+            assert_eq!(output.updated.len(), 1);
+            assert_eq!(output.updated[0].agent, Agent::Codex);
+        });
+    }
+
+    #[test]
+    fn pinned_catalog_rejects_divergent_index_hash() {
+        with_state_dir("pinned-bad-index", || {
+            let body = remote_manifest("2026.1", "x");
+            let fetch = fixture_feed(&"0".repeat(64), &sha(&body), &body);
+            let err = check_release_catalog(&fetch).unwrap_err();
+            assert!(err.contains("catalog sha256 mismatch"), "{err}");
+            assert!(!remote_manifest_path(Agent::Codex).exists());
+        });
+    }
+
+    #[test]
+    fn pinned_catalog_rejects_divergent_agent_manifest_hash() {
+        with_state_dir("pinned-bad-agent", || {
+            let body = remote_manifest("2026.1", "x");
+            let index = fixture_index(&sha(&body));
+            let tampered = remote_manifest("2026.1", "evil");
+            let fetch = fixture_feed(&sha(&index), &sha(&body), &tampered);
+            let output = check_release_catalog(&fetch).unwrap();
+            assert!(output.updated.is_empty());
+            let status = output.status.agent_status(Agent::Codex).unwrap();
+            assert_eq!(status.last_result, "failed");
+            assert!(status.last_error.unwrap().contains("sha256 mismatch"));
+            assert!(!remote_manifest_path(Agent::Codex).exists());
+        });
+    }
+
+    #[test]
+    fn pinned_catalog_rejects_agent_entry_without_hash() {
+        with_state_dir("pinned-no-agent-hash", || {
+            let body = remote_manifest("2026.1", "x");
+            let index = "schema_version = 1\n\n[[agents]]\nid = \"codex\"\npath = \"agent-detection-codex.toml\"\n".to_string();
+            let feed = format!(r#"{{"agent_detection":{{"sha256":"{}"}}}}"#, sha(&index));
+            let fetch = move |url: &str| match url {
+                u if u == crate::update::STABLE_UPDATE_MANIFEST_URL => Ok(feed.clone()),
+                u if u == DEFAULT_CATALOG_URL => Ok(index.clone()),
+                _ => Ok(body.clone()),
+            };
+            let output = check_release_catalog(&fetch).unwrap();
+            assert!(output.updated.is_empty());
+            assert_eq!(
+                output
+                    .status
+                    .agent_status(Agent::Codex)
+                    .unwrap()
+                    .last_result,
+                "failed"
+            );
+        });
+    }
+
+    #[test]
+    fn offline_catalog_fails_without_touching_bundled_manifests() {
+        with_state_dir("offline", || {
+            let offline = |_: &str| Err("network unreachable".to_string());
+            let err = check_release_catalog(&offline).unwrap_err();
+            assert!(err.contains("network unreachable"));
+            assert!(!remote_manifest_path(Agent::Codex).exists());
+            assert!(crate::detect::manifest::manifest_summaries()
+                .iter()
+                .any(|summary| summary.agent == Agent::Codex
+                    && summary.cached_remote_version.is_none()));
+        });
+    }
+
+    #[test]
+    fn feed_without_catalog_pin_is_rejected() {
+        with_state_dir("no-pin", || {
+            let fetch = |_: &str| Ok(r#"{"version":"1.0.0"}"#.to_string());
+            let err = check_release_catalog(&fetch).unwrap_err();
+            assert!(err.contains("does not pin"), "{err}");
+        });
     }
 }

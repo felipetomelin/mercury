@@ -37,6 +37,10 @@ macro_rules! release_feed_base {
 const RELEASE_FEED_BASE: &str = release_feed_base!();
 pub(crate) const STABLE_UPDATE_MANIFEST_URL: &str = concat!(release_feed_base!(), "/latest.json");
 pub(crate) const PREVIEW_UPDATE_MANIFEST_URL: &str = concat!(release_feed_base!(), "/preview.json");
+/// Agent-detection catalog index, published as a flat release asset next to
+/// `latest.json`; its SHA-256 is pinned in `latest.json` (`agent_detection`).
+pub(crate) const AGENT_DETECTION_CATALOG_URL: &str =
+    concat!(release_feed_base!(), "/agent-detection-index.toml");
 const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/mercury.json";
 const MERCURY_UPDATE_COMMAND: &str = "mercury update";
 const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade mercury";
