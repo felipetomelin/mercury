@@ -1,19 +1,30 @@
 //! Opt-in install of third-party agent skills (ADR 0003).
 //!
 //! Nothing here runs automatically. `plan` only describes, `install` needs an
-//! explicit confirmation, content comes from a local directory and every file
-//! is verified against a sha256 pinned in the catalog (never a moving branch).
-//! A manifest in the state dir records exactly what was written so `remove`
-//! deletes only that. Remote fetch by pinned tag/commit is not implemented.
+//! explicit confirmation and every file is verified against a sha256 pinned in
+//! the catalog before the first write. Content comes from a `Fetch` source:
+//! by default raw.githubusercontent.com at the catalog's pinned *commit*
+//! (https only, never a branch, redirects only within the same host, size and
+//! count limits, timeout), or a local directory (`--source DIR`). A local
+//! source is NOT checked against the commit: only the per-file sha256 pins the
+//! content. A manifest in the state dir records exactly what was written so
+//! `remove` deletes only that.
 
 use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::io::{self, Read};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use mercury_learn::policy::THIRD_PARTY_MARKER;
+
+const MAX_FILES: usize = 64;
+const MAX_FILE_BYTES: usize = 256 * 1024;
+const MAX_TOTAL_BYTES: usize = 1024 * 1024;
+const FETCH_TIMEOUT_SECS: u64 = 20;
+const RAW_HOST: &str = "raw.githubusercontent.com";
+const MAX_REDIRECTS: usize = 3;
 
 use super::env::{claude_dir, codex_dir, home_dir};
 
@@ -251,6 +262,114 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Source of upstream files, addressed by repo-relative path
+/// (`skills/<src>/<file>`). Implementations must not return more than
+/// `max_bytes` bytes (error instead).
+pub(crate) trait Fetch {
+    fn get(&self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>>;
+}
+
+/// A checkout laid out like the upstream repo. Not checked against the commit.
+pub(crate) struct LocalDir(pub PathBuf);
+
+impl Fetch for LocalDir {
+    fn get(&self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+        let full = self.0.join(path);
+        let meta = fs::symlink_metadata(&full)
+            .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", full.display())))?;
+        if !meta.is_file() {
+            return Err(invalid(format!("{} is not a regular file", full.display())));
+        }
+        read_limited(fs::File::open(&full)?, max_bytes, path)
+    }
+}
+
+fn read_limited(reader: impl Read, max_bytes: usize, what: &str) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        return Err(invalid(format!(
+            "{what} exceeds the {max_bytes} byte limit"
+        )));
+    }
+    Ok(bytes)
+}
+
+/// Remote source pinned to one commit on raw.githubusercontent.com.
+pub(crate) struct HttpFetch {
+    client: reqwest::blocking::Client,
+    base: String,
+}
+
+fn redirect_allowed(first: &reqwest::Url, next: &reqwest::Url, hops: usize) -> bool {
+    hops < MAX_REDIRECTS
+        && next.scheme() == "https"
+        && next.host_str() == first.host_str()
+        && next.port_or_known_default() == first.port_or_known_default()
+}
+
+impl HttpFetch {
+    /// Base URL is built from the catalog's github.com origin and the commit
+    /// (never a branch or tag name, which can move).
+    pub(crate) fn for_catalog(catalog: &Catalog) -> io::Result<Self> {
+        let repo = catalog
+            .origin
+            .strip_prefix("https://github.com/")
+            .map(|rest| rest.trim_end_matches('/'))
+            .filter(|rest| rest.split('/').count() == 2 && rest.split('/').all(safe_segment))
+            .ok_or_else(|| invalid(format!("unsupported origin '{}'", catalog.origin)))?;
+        if catalog.commit.len() != 40 || !catalog.commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(invalid("catalog commit is not a full sha1".into()));
+        }
+        Self::with_base(format!("https://{RAW_HOST}/{repo}/{}/", catalog.commit))
+    }
+
+    fn with_base(base: String) -> io::Result<Self> {
+        let policy = reqwest::redirect::Policy::custom(|attempt| {
+            let allowed = attempt.previous().first().is_some_and(|first| {
+                redirect_allowed(first, attempt.url(), attempt.previous().len())
+            });
+            if allowed {
+                attempt.follow()
+            } else {
+                attempt.error("redirect to another host, scheme or too many hops refused")
+            }
+        });
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(FETCH_TIMEOUT_SECS))
+            .redirect(policy)
+            .user_agent(concat!("mercury/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(io::Error::other)?;
+        Ok(Self { client, base })
+    }
+}
+
+impl Fetch for HttpFetch {
+    fn get(&self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+        if !path.split('/').all(safe_segment) {
+            return Err(invalid(format!("unsafe path '{path}'")));
+        }
+        let url = format!("{}{path}", self.base);
+        let response = self
+            .client
+            .get(&url)
+            .send()
+            .map_err(|err| io::Error::other(format!("fetch {url}: {err}")))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(io::Error::other(format!("fetch {url}: HTTP {status}")));
+        }
+        if response
+            .content_length()
+            .is_some_and(|len| len > max_bytes as u64)
+        {
+            return Err(invalid(format!("{url} exceeds the {max_bytes} byte limit")));
+        }
+        read_limited(response, max_bytes, &url)
+    }
+}
+
 pub(crate) fn plan(catalog: &Catalog, env: &SkillEnv, pack_id: &str) -> io::Result<String> {
     let pack = find_pack(catalog, pack_id)?;
     let mut out = format!(
@@ -293,13 +412,13 @@ pub(crate) fn plan(catalog: &Catalog, env: &SkillEnv, pack_id: &str) -> io::Resu
     Ok(out)
 }
 
-/// Install a pack from `source` (a checkout laid out like the upstream repo).
-/// Everything is verified before the first write; failures roll back.
+/// Install a pack from `source`. Every file is fetched and verified against
+/// its pinned sha256 before the first write; write failures roll back.
 pub(crate) fn install(
     catalog: &Catalog,
     env: &SkillEnv,
     pack_id: &str,
-    source: &Path,
+    source: &dyn Fetch,
     confirmed: bool,
 ) -> io::Result<Vec<String>> {
     if !confirmed {
@@ -317,29 +436,31 @@ pub(crate) fn install(
         return Err(invalid(format!("pack '{}' is already installed", pack.id)));
     }
 
-    // Verify the source and read all bytes first.
+    // Fetch and verify all bytes first; nothing is written until all match.
+    let total_files: usize = pack.skills.iter().map(|def| def.files.len()).sum();
+    if total_files > MAX_FILES {
+        return Err(invalid(format!(
+            "pack has {total_files} files, limit is {MAX_FILES}"
+        )));
+    }
+    let mut total_bytes = 0usize;
     let mut loaded: Vec<LoadedSkill> = Vec::new();
     for def in &pack.skills {
-        if !safe_segment(&def.name) {
-            return Err(invalid(format!("unsafe skill name '{}'", def.name)));
+        if !safe_segment(&def.name) || !safe_relative(&def.src) {
+            return Err(invalid(format!("unsafe skill '{}'", def.name)));
         }
         let mut files = Vec::new();
         for (rel, sha) in &def.files {
             if !safe_relative(rel) {
                 return Err(invalid(format!("unsafe file path '{rel}'")));
             }
-            let path = source.join("skills").join(&def.src).join(rel);
-            let meta = fs::symlink_metadata(&path)
-                .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?;
-            if !meta.is_file() {
-                return Err(invalid(format!("{} is not a regular file", path.display())));
-            }
-            let bytes = fs::read(&path)?;
+            let path = format!("skills/{}/{rel}", def.src);
+            let bytes = source.get(&path, MAX_FILE_BYTES.min(MAX_TOTAL_BYTES - total_bytes))?;
+            total_bytes += bytes.len();
             let actual = sha256_hex(&bytes);
             if &actual != sha {
                 return Err(invalid(format!(
-                    "sha256 mismatch for {}: expected {sha}, got {actual}",
-                    path.display()
+                    "sha256 mismatch for {path}: expected {sha}, got {actual}"
                 )));
             }
             files.push((rel.as_str(), bytes));
@@ -569,6 +690,46 @@ mod tests {
         fn source(&self) -> PathBuf {
             self.root.join("source")
         }
+
+        fn local(&self) -> LocalDir {
+            LocalDir(self.source())
+        }
+
+        /// In-memory copy of the fixture checkout, keyed by repo path.
+        fn fake(&self) -> Fake {
+            let mut files = std::collections::HashMap::new();
+            for def in &self.catalog.packs[0].skills {
+                for (rel, _) in &def.files {
+                    let path = format!("skills/{}/{rel}", def.src);
+                    files.insert(path.clone(), fs::read(self.source().join(&path)).unwrap());
+                }
+            }
+            Fake {
+                files,
+                calls: Default::default(),
+            }
+        }
+    }
+
+    struct Fake {
+        files: std::collections::HashMap<String, Vec<u8>>,
+        calls: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl Fetch for Fake {
+        fn get(&self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+            self.calls.borrow_mut().push(path.to_string());
+            let bytes = self
+                .files
+                .get(path)
+                .ok_or_else(|| io::Error::other(format!("fake: no {path}")))?;
+            if bytes.len() > max_bytes {
+                return Err(invalid(format!(
+                    "{path} exceeds the {max_bytes} byte limit"
+                )));
+            }
+            Ok(bytes.clone())
+        }
     }
 
     impl Drop for Fx {
@@ -623,7 +784,7 @@ mod tests {
     #[test]
     fn install_without_confirmation_writes_nothing() {
         let fx = Fx::new();
-        let err = install(&fx.catalog, &fx.env, "duo", &fx.source(), false).unwrap_err();
+        let err = install(&fx.catalog, &fx.env, "duo", &fx.local(), false).unwrap_err();
         assert!(err.to_string().contains("--yes"));
         assert!(!fx.env.skills_dir.exists());
         assert!(!fx.env.state_dir.exists());
@@ -632,7 +793,7 @@ mod tests {
     #[test]
     fn install_writes_all_files_marker_and_manifest_atomically() {
         let fx = Fx::new();
-        install(&fx.catalog, &fx.env, "duo", &fx.source(), true).unwrap();
+        install(&fx.catalog, &fx.env, "duo", &fx.local(), true).unwrap();
         for name in ["alpha", "beta"] {
             let dir = fx.env.skills_dir.join(name);
             assert!(dir.join("SKILL.md").is_file());
@@ -647,10 +808,221 @@ mod tests {
     fn hash_mismatch_aborts_before_any_write() {
         let fx = Fx::new();
         fs::write(fx.source().join("skills/other/beta/SKILL.md"), "tampered").unwrap();
-        let err = install(&fx.catalog, &fx.env, "duo", &fx.source(), true).unwrap_err();
+        let err = install(&fx.catalog, &fx.env, "duo", &fx.local(), true).unwrap_err();
         assert!(err.to_string().contains("sha256 mismatch"));
         assert!(!fx.env.skills_dir.exists(), "no partial pack");
         assert!(!fx.env.state_dir.exists());
+    }
+
+    #[test]
+    fn fetch_source_installs_everything_when_all_hashes_match() {
+        let fx = Fx::new();
+        let fake = fx.fake();
+        install(&fx.catalog, &fx.env, "duo", &fake, true).unwrap();
+        assert_eq!(fake.calls.borrow().len(), 4);
+        assert!(fx.env.skills_dir.join("beta/agents/openai.yaml").is_file());
+        assert!(fx.env.manifest_path("duo").is_file());
+    }
+
+    #[test]
+    fn fetch_hash_mismatch_in_last_file_writes_nothing() {
+        let fx = Fx::new();
+        let mut fake = fx.fake();
+        fake.files.insert(
+            "skills/other/beta/agents/openai.yaml".into(),
+            b"evil".to_vec(),
+        );
+        let err = install(&fx.catalog, &fx.env, "duo", &fake, true).unwrap_err();
+        assert!(err.to_string().contains("sha256 mismatch"), "{err}");
+        assert_eq!(fake.calls.borrow().len(), 4, "all fetched before deciding");
+        assert!(!fx.env.skills_dir.exists());
+        assert!(!fx.env.state_dir.exists());
+    }
+
+    #[test]
+    fn fetch_oversized_file_is_refused_without_writing() {
+        let fx = Fx::new();
+        let mut fake = fx.fake();
+        fake.files.insert(
+            "skills/cat/alpha/SKILL.md".into(),
+            vec![b'a'; MAX_FILE_BYTES + 1],
+        );
+        let err = install(&fx.catalog, &fx.env, "duo", &fake, true).unwrap_err();
+        assert!(err.to_string().contains("byte limit"), "{err}");
+        assert!(!fx.env.skills_dir.exists());
+    }
+
+    #[test]
+    fn fetch_partial_failure_leaves_no_files() {
+        let fx = Fx::new();
+        let mut fake = fx.fake();
+        fake.files.remove("skills/other/beta/SKILL.md");
+        let err = install(&fx.catalog, &fx.env, "duo", &fake, true).unwrap_err();
+        assert!(err.to_string().contains("fake: no"), "{err}");
+        assert!(!fx.env.skills_dir.exists());
+        assert!(!fx.env.state_dir.exists());
+    }
+
+    #[test]
+    fn too_many_files_are_refused_before_fetching() {
+        let mut fx = Fx::new();
+        let fake = fx.fake();
+        fx.catalog.packs[0].skills[0].files = (0..MAX_FILES + 1)
+            .map(|i| (format!("f{i}.md"), "0".repeat(64)))
+            .collect();
+        let err = install(&fx.catalog, &fx.env, "duo", &fake, true).unwrap_err();
+        assert!(err.to_string().contains("limit is"), "{err}");
+        assert!(fake.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn total_size_limit_is_enforced_across_files() {
+        let mut fx = Fx::new();
+        let big = vec![b'z'; MAX_FILE_BYTES];
+        let mut fake = fx.fake();
+        let mut files = Vec::new();
+        for i in 0..5 {
+            let rel = format!("big{i}.md");
+            fake.files
+                .insert(format!("skills/cat/alpha/{rel}"), big.clone());
+            files.push((rel, sha256_hex(&big)));
+        }
+        fx.catalog.packs[0].skills[0].files = files;
+        let err = install(&fx.catalog, &fx.env, "duo", &fake, true).unwrap_err();
+        assert!(err.to_string().contains("byte limit"), "{err}");
+        assert!(!fx.env.skills_dir.exists());
+    }
+
+    #[test]
+    fn write_failure_rolls_back_created_skill_dirs() {
+        let fx = Fx::new();
+        // The manifest is written last; a file where the state dir should be
+        // makes that step fail after both skills were written.
+        fs::create_dir_all(fx.env.state_dir.parent().unwrap()).unwrap();
+        fs::write(&fx.env.state_dir, "not a dir").unwrap();
+        let fake = fx.fake();
+        assert!(install(&fx.catalog, &fx.env, "duo", &fake, true).is_err());
+        assert_eq!(fs::read_dir(&fx.env.skills_dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn http_base_is_pinned_to_commit_on_raw_host_over_https() {
+        let catalog = pinned_catalog();
+        let fetch = HttpFetch::for_catalog(&catalog).unwrap();
+        assert_eq!(
+            fetch.base,
+            format!(
+                "https://raw.githubusercontent.com/mattpocock/skills/{}/",
+                catalog.commit
+            )
+        );
+        assert!(!fetch.base.contains(&catalog.tag));
+        let mut other = pinned_catalog();
+        other.origin = "http://github.com/mattpocock/skills".into();
+        assert!(HttpFetch::for_catalog(&other).is_err());
+        other.origin = "https://evil.example/mattpocock/skills".into();
+        assert!(HttpFetch::for_catalog(&other).is_err());
+        other = pinned_catalog();
+        other.commit = "main".into();
+        assert!(HttpFetch::for_catalog(&other).is_err());
+        assert!(fetch.get("skills/../x", 10).is_err());
+    }
+
+    #[test]
+    fn redirect_policy_refuses_other_hosts_schemes_and_long_chains() {
+        let u = |s: &str| reqwest::Url::parse(s).unwrap();
+        let first = u("https://raw.githubusercontent.com/a/b/c/f");
+        assert!(redirect_allowed(
+            &first,
+            &u("https://raw.githubusercontent.com/x"),
+            1
+        ));
+        assert!(!redirect_allowed(&first, &u("https://evil.example/x"), 1));
+        assert!(!redirect_allowed(&first, &u("https://github.com/x"), 1));
+        assert!(!redirect_allowed(
+            &first,
+            &u("http://raw.githubusercontent.com/x"),
+            1
+        ));
+        assert!(!redirect_allowed(
+            &first,
+            &u("https://raw.githubusercontent.com:8443/x"),
+            1
+        ));
+        assert!(!redirect_allowed(
+            &first,
+            &u("https://raw.githubusercontent.com/x"),
+            MAX_REDIRECTS
+        ));
+    }
+
+    /// Loopback server (no external network) to exercise the real client.
+    fn serve_once(response: String) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        format!("http://{addr}/")
+    }
+
+    #[test]
+    fn http_client_refuses_redirect_to_another_host() {
+        let base = serve_once(
+            "HTTP/1.1 302 Found\r\nLocation: https://evil.example/x\r\nContent-Length: 0\r\n\r\n"
+                .into(),
+        );
+        let fetch = HttpFetch::with_base(base).unwrap();
+        let err = fetch.get("skills/a/SKILL.md", 100).unwrap_err();
+        assert!(err.to_string().contains("redirect"), "{err}");
+    }
+
+    #[test]
+    fn http_client_enforces_size_limit_and_status() {
+        let base = serve_once(
+            "HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n".to_string() + &"x".repeat(50),
+        );
+        let err = HttpFetch::with_base(base)
+            .unwrap()
+            .get("skills/a/SKILL.md", 10)
+            .unwrap_err();
+        assert!(err.to_string().contains("byte limit"), "{err}");
+        let base = serve_once("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".into());
+        let err = HttpFetch::with_base(base)
+            .unwrap()
+            .get("skills/a/SKILL.md", 10)
+            .unwrap_err();
+        assert!(err.to_string().contains("404"), "{err}");
+    }
+
+    /// Manual smoke against GitHub: `MERCURY_TEST_NETWORK=1 cargo test ... -- --ignored`.
+    /// Writes only under a temporary directory.
+    #[test]
+    #[ignore = "real network; set MERCURY_TEST_NETWORK=1 and pass --ignored"]
+    fn smoke_real_github_pinned_commit_matches_catalog_hashes() {
+        if std::env::var_os("MERCURY_TEST_NETWORK").is_none_or(|v| v != "1") {
+            panic!("set MERCURY_TEST_NETWORK=1 to run this smoke test");
+        }
+        let catalog = pinned_catalog();
+        let root =
+            std::env::temp_dir().join(format!("mercury-skills-smoke-{}", std::process::id()));
+        let env = SkillEnv {
+            agent: SkillAgent::Claude,
+            skills_dir: root.join("claude/skills"),
+            state_dir: root.join("state"),
+            official_plugin: None,
+        };
+        let fetch = HttpFetch::for_catalog(&catalog).unwrap();
+        let result = install(&catalog, &env, "grill-with-docs", &fetch, true);
+        let ok = result.is_ok() && env.skills_dir.join("domain-modeling/SKILL.md").is_file();
+        let _ = fs::remove_dir_all(&root);
+        result.unwrap();
+        assert!(ok);
     }
 
     #[test]
@@ -659,7 +1031,7 @@ mod tests {
         let mine = fx.env.skills_dir.join("beta");
         fs::create_dir_all(&mine).unwrap();
         fs::write(mine.join("SKILL.md"), "mine").unwrap();
-        let err = install(&fx.catalog, &fx.env, "duo", &fx.source(), true).unwrap_err();
+        let err = install(&fx.catalog, &fx.env, "duo", &fx.local(), true).unwrap_err();
         assert!(err.to_string().contains("not overwriting"));
         assert_eq!(fs::read_to_string(mine.join("SKILL.md")).unwrap(), "mine");
         assert!(
@@ -677,7 +1049,7 @@ mod tests {
         fs::create_dir_all(&elsewhere).unwrap();
         fs::create_dir_all(&fx.env.skills_dir).unwrap();
         std::os::unix::fs::symlink(&elsewhere, fx.env.skills_dir.join("alpha")).unwrap();
-        assert!(install(&fx.catalog, &fx.env, "duo", &fx.source(), true).is_err());
+        assert!(install(&fx.catalog, &fx.env, "duo", &fx.local(), true).is_err());
         assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
     }
 
@@ -685,7 +1057,7 @@ mod tests {
     fn official_plugin_install_blocks_duplicate() {
         let mut fx = Fx::new();
         fx.env.official_plugin = Some("mattpocock-skills (claude plugin)".into());
-        let err = install(&fx.catalog, &fx.env, "duo", &fx.source(), true).unwrap_err();
+        let err = install(&fx.catalog, &fx.env, "duo", &fx.local(), true).unwrap_err();
         assert!(err.to_string().contains("official install detected"));
         assert!(!fx.env.skills_dir.exists());
         assert!(plan(&fx.catalog, &fx.env, "duo")
@@ -696,15 +1068,15 @@ mod tests {
     #[test]
     fn second_install_of_same_pack_is_refused() {
         let fx = Fx::new();
-        install(&fx.catalog, &fx.env, "duo", &fx.source(), true).unwrap();
-        let err = install(&fx.catalog, &fx.env, "duo", &fx.source(), true).unwrap_err();
+        install(&fx.catalog, &fx.env, "duo", &fx.local(), true).unwrap();
+        let err = install(&fx.catalog, &fx.env, "duo", &fx.local(), true).unwrap_err();
         assert!(err.to_string().contains("already installed"));
     }
 
     #[test]
     fn remove_deletes_only_what_was_installed() {
         let fx = Fx::new();
-        install(&fx.catalog, &fx.env, "duo", &fx.source(), true).unwrap();
+        install(&fx.catalog, &fx.env, "duo", &fx.local(), true).unwrap();
         let unrelated = fx.env.skills_dir.join("user-own");
         fs::create_dir_all(&unrelated).unwrap();
         fs::write(unrelated.join("SKILL.md"), "keep").unwrap();
@@ -730,7 +1102,7 @@ mod tests {
     #[test]
     fn remove_cleans_fully_when_untouched() {
         let fx = Fx::new();
-        install(&fx.catalog, &fx.env, "duo", &fx.source(), true).unwrap();
+        install(&fx.catalog, &fx.env, "duo", &fx.local(), true).unwrap();
         remove(&fx.env, "duo").unwrap();
         assert_eq!(fs::read_dir(&fx.env.skills_dir).unwrap().count(), 0);
     }
