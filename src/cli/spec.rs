@@ -851,6 +851,11 @@ fn cron_command() -> Command {
                 .about("Show recent runs")
                 .arg(required("job_id", "JOB_ID")),
         )
+        .subcommand(
+            Command::new("log")
+                .about("Show the output of a run")
+                .arg(required("run_id", "RUN_ID")),
+        )
         .subcommand(Command::new("doctor").about("Validate jobs and local prerequisites"))
 }
 
@@ -1625,6 +1630,18 @@ mod tests {
             path.join(" ")
         );
         String::from_utf8(output).unwrap()
+    }
+
+    #[test]
+    fn cron_log_is_listed_in_the_spec_like_every_other_cron_command() {
+        let help = long_help(&["cron"]);
+        assert!(
+            help.lines()
+                .any(|line| line.trim_start().starts_with("log ")),
+            "mercury cron help does not list `log`: {help}"
+        );
+        // `cron log --help` must print help, not run the command with `--help` as the run id.
+        assert!(long_help(&["cron", "log"]).contains("RUN_ID"));
     }
 
     #[test]
