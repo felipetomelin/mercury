@@ -234,7 +234,7 @@ fn print_integration_help() {
     eprintln!("  mercury integration skills list [--agent claude|codex]");
     eprintln!("  mercury integration skills plan <pack> [--agent claude|codex]");
     eprintln!(
-        "  mercury integration skills install <pack> --source DIR --yes [--agent claude|codex]"
+        "  mercury integration skills install <pack> --yes [--source DIR] [--agent claude|codex]"
     );
     eprintln!("  mercury integration skills remove <pack> [--agent claude|codex]");
 }
@@ -282,12 +282,6 @@ fn parse_skills_args(args: &[String]) -> Result<SkillsArgs, String> {
     if action == "list" && pack.is_some() {
         return Err(SKILLS_USAGE.to_string());
     }
-    if action == "install" && source.is_none() {
-        return Err(
-            "install needs --source DIR (a local checkout of the pinned tag); remote fetch is not implemented"
-                .to_string(),
-        );
-    }
     Ok(SkillsArgs {
         action,
         pack,
@@ -317,17 +311,14 @@ fn integration_skills(args: &[String]) -> std::io::Result<i32> {
             // Always show what is about to happen; --yes confirms it.
             skills::plan(&catalog, &env, pack)
                 .map(|text| print!("{text}"))
-                .and_then(|()| {
-                    skills::install(
-                        &catalog,
-                        &env,
-                        pack,
-                        parsed
-                            .source
-                            .as_deref()
-                            .unwrap_or_else(|| std::path::Path::new("")),
-                        parsed.yes,
-                    )
+                .and_then(|()| match parsed.source {
+                    // A local source is verified by sha256 only, not by commit.
+                    Some(dir) => {
+                        skills::install(&catalog, &env, pack, &skills::LocalDir(dir), parsed.yes)
+                    }
+                    None => skills::HttpFetch::for_catalog(&catalog).and_then(|fetch| {
+                        skills::install(&catalog, &env, pack, &fetch, parsed.yes)
+                    }),
                 })
         }
         _ => skills::remove(&env, pack),
@@ -354,8 +345,9 @@ mod skills_args_tests {
     }
 
     #[test]
-    fn install_requires_source_pack_and_defaults_to_unconfirmed() {
-        assert!(parse_skills_args(&args(&["install", "grilling"])).is_err());
+    fn install_requires_pack_source_is_optional_and_defaults_to_unconfirmed() {
+        let remote = parse_skills_args(&args(&["install", "grilling"])).unwrap();
+        assert!(remote.source.is_none() && !remote.yes);
         assert!(parse_skills_args(&args(&["install", "--source", "/x"])).is_err());
         let parsed = parse_skills_args(&args(&["install", "grilling", "--source", "/x"])).unwrap();
         assert!(!parsed.yes);
