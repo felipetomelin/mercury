@@ -150,6 +150,9 @@ pub enum ResponseResult {
     UsageSnapshot {
         usage: super::usage::UsageSnapshotInfo,
     },
+    AttentionList {
+        entries: Vec<crate::attention::AttentionEntry>,
+    },
     Knowledge {
         data: serde_json::Value,
     },

@@ -31,7 +31,11 @@ pub(super) fn snapshot_with_completions(
         completions: snapshot
             .agents
             .iter()
-            .filter_map(|agent| agent.completion_seq.map(|seq| (agent.pane_id.clone(), seq)))
+            .filter_map(|agent| {
+                let seq = agent.completion_seq?;
+                (!app.state.attention_seen.is_seen(&agent.pane_id, seq))
+                    .then(|| (agent.pane_id.clone(), seq))
+            })
             .collect(),
     };
     let focused_workspace_id = location
@@ -643,6 +647,38 @@ fn split_hit_rect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attention_seen_filters_tui_completions_and_new_completion_returns() {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = crate::app::App::new(
+            &crate::config::Config::default(),
+            crate::app::AppPolicy::TEST,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        app.state.workspaces = vec![crate::workspace::Workspace::test_new("seen")];
+        app.state.ensure_test_terminals();
+        let terminal_id = app.state.terminals.keys().next().unwrap().clone();
+        let terminal = app.state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.agent_name = Some("claude".into());
+        terminal.state = crate::detect::AgentState::Idle;
+        terminal.last_agent_completion_seq = Some(5);
+        let pane = app.session_snapshot().agents[0].pane_id.clone();
+        let (_, initial) = snapshot_with_completions(&app, "boot", 1, None, None);
+        assert_eq!(initial.completions.get(&pane), Some(&5));
+        app.state.attention_seen.mark_seen(&pane, 5);
+        let (_, seen) = snapshot_with_completions(&app, "boot", 2, None, None);
+        assert!(seen.completions.is_empty());
+        app.state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .last_agent_completion_seq = Some(6);
+        let (_, next) = snapshot_with_completions(&app, "boot", 3, None, None);
+        assert_eq!(next.completions.get(&pane), Some(&6));
+    }
 
     #[test]
     fn snapshot_projects_cached_release_and_update_facts() {

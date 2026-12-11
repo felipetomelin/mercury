@@ -1,8 +1,5 @@
-// Página mínima sem build. O token vem do fragmento da URL (nunca enviado ao
-// servidor) e fica só em memória.
-const params = new URLSearchParams(location.hash.slice(1));
-const token = params.get("token");
-history.replaceState(null, "", location.pathname);
+// Página mínima sem build.
+// ADR 0005: a sessão vem do cookie HttpOnly definido por `/?t=`; o JS nunca vê o token.
 
 // Estado = forma + palavra + cor (a cor vem de style.css pela classe).
 const STATES = {
@@ -35,7 +32,7 @@ initTheme();
 async function api(path, init) {
   const response = await fetch(path, {
     ...init,
-    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    headers: { "X-Mercury-IDE": "1", "Content-Type": "application/json" },
   });
   if (!response.ok) throw new Error(path + ": HTTP " + response.status);
   return response.json();
@@ -105,9 +102,5 @@ async function refresh() {
   }
 }
 
-if (!token) {
-  document.getElementById("status").textContent = "token ausente: abra a URL impressa por `mercury ide`";
-} else {
-  refresh();
-  setInterval(refresh, 3000);
-}
+refresh();
+setInterval(refresh, 3000);

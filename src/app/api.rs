@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 mod agent_view;
 mod agents;
 mod attachments;
+mod attention;
 mod cron;
 mod env;
 mod integrations;
@@ -1313,6 +1314,10 @@ impl App {
                 );
             }
             Method::SessionSnapshot(_) => return self.handle_session_snapshot(request.id),
+            Method::AttentionGet(_) => return self.handle_attention_get(request.id),
+            Method::AttentionMarkSeen(params) => {
+                return self.handle_attention_mark_seen(request.id, params);
+            }
             Method::WorkspaceList(_) => return self.handle_workspace_list(request.id),
             Method::WorkspaceGet(target) => return self.handle_workspace_get(request.id, target),
             Method::WorkspaceCreate(params) => {

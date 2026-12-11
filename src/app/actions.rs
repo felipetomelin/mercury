@@ -454,6 +454,22 @@ impl AppState {
         let Some(ws_idx) = self.active else {
             return false;
         };
+        // O foco da TUI reconhece as mesmas conclusões que CLI e IDE.
+        if let Some(ws) = self.workspaces.get(ws_idx) {
+            if let Some(tab) = ws.active_tab() {
+                for (&pane_id, pane) in &tab.panes {
+                    if let (Some(number), Some(seq)) = (
+                        ws.public_pane_number(pane_id),
+                        self.terminals
+                            .get(&pane.attached_terminal_id)
+                            .and_then(|terminal| terminal.last_agent_completion_seq),
+                    ) {
+                        let public_id = crate::workspace::public_pane_id_for_number(&ws.id, number);
+                        self.attention_seen.mark_seen(&public_id, seq);
+                    }
+                }
+            }
+        }
         let Some(tab) = self
             .workspaces
             .get_mut(ws_idx)
