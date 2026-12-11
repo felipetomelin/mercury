@@ -1461,6 +1461,7 @@ impl App {
                     crate::api::schema::ResponseResult::Ok {},
                 );
             }
+            Method::UsageSnapshot(_) => return self.handle_usage_snapshot(request.id),
             Method::UsageReportStatusline(params) => {
                 return self.handle_usage_report_statusline(request.id, params);
             }

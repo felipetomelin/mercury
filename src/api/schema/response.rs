@@ -143,6 +143,9 @@ pub enum ResponseResult {
     RoutePreview {
         route: RoutePreviewInfo,
     },
+    UsageSnapshot {
+        usage: super::usage::UsageSnapshotInfo,
+    },
     Knowledge {
         data: serde_json::Value,
     },
