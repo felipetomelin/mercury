@@ -19,6 +19,9 @@ impl ClientShellState {
             crate::input::KeybindMatch::Action(crate::input::KeybindAction::Learn) => {
                 self.toggle_learn_view(outcome);
             }
+            crate::input::KeybindMatch::Action(crate::input::KeybindAction::Dictate) => {
+                self.toggle_dictation(outcome);
+            }
             crate::input::KeybindMatch::Action(crate::input::KeybindAction::ToggleSidebar) => {
                 self.sidebar_collapsed = !self.sidebar_collapsed;
                 self.sidebar_collapsed_manual = true;

@@ -11,6 +11,7 @@ mod tab_bar;
 mod theme;
 mod theme_import;
 mod usage;
+mod voice;
 mod window_title;
 mod write;
 
@@ -42,6 +43,7 @@ pub use self::{
     tab_bar::TabBarRightEntryConfig,
     theme::{parse_color, CustomThemeColors, ModeThemeColors, ThemeConfig, THEME_NAMES},
     usage::UsageConfig,
+    voice::VoiceConfig,
     window_title::{WindowTitlePart, WindowTitleTemplate, WindowTitleToken},
 };
 

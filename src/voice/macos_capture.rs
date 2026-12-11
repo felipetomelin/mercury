@@ -1,5 +1,5 @@
-//! Private adapter; deliberately not called by Mercury's startup or UI.
-#![allow(dead_code)] // No product call site until capture is explicitly enabled.
+//! Private adapter. Only the dictation backend calls it, after an explicit
+//! user action; startup, the CLI and IPC never do.
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};

@@ -406,6 +406,7 @@ pub struct Keybinds {
     pub usage: ActionKeybinds,
     pub crons: ActionKeybinds,
     pub learn: ActionKeybinds,
+    pub dictate: ActionKeybinds,
     pub custom_commands: Vec<CustomCommandKeybind>,
 }
 
@@ -592,6 +593,7 @@ impl Config {
             usage: empty_action!(),
             crons: empty_action!(),
             learn: empty_action!(),
+            dictate: empty_action!(),
             custom_commands: Vec::new(),
         };
 
@@ -743,6 +745,7 @@ impl Config {
             apply_action!(keybinds.usage, usage, source);
             apply_action!(keybinds.crons, crons, source);
             apply_action!(keybinds.learn, learn, source);
+            apply_action!(keybinds.dictate, dictate, source);
 
             if source == field_source!(indexed) {
                 append_legacy_indexed_bindings(
@@ -2312,6 +2315,90 @@ switch_tab = "prefix+?"
                 KeyCode::Char('l'),
                 KeyModifiers::SHIFT
             ))]
+        );
+    }
+
+    #[test]
+    fn dictate_defaults_to_prefix_shift_v_without_colliding_with_defaults() {
+        let config = Config::default();
+        let diagnostics = config.collect_diagnostics();
+        assert!(
+            !diagnostics.iter().any(|d| d.contains("dictate")),
+            "{diagnostics:?}"
+        );
+        let kb = config.keybinds();
+        assert_eq!(
+            binding_triggers(&kb.dictate),
+            vec![BindingTrigger::Prefix((
+                KeyCode::Char('v'),
+                KeyModifiers::SHIFT
+            ))]
+        );
+        // The neighbours keep their own keys: split is prefix+v, close workspace prefix+shift+d.
+        assert_eq!(kb.dictate.label().as_deref(), Some("prefix+shift+v"));
+        assert_eq!(kb.split_vertical.label().as_deref(), Some("prefix+v"));
+        assert_eq!(
+            kb.close_workspace.label().as_deref(),
+            Some("prefix+shift+d")
+        );
+        let key = TerminalKey::new(KeyCode::Char('v'), KeyModifiers::SHIFT);
+        assert!(matches!(
+            crate::input::resolve_prefix_binding(&kb, &key),
+            Some(crate::input::KeybindMatch::Action(
+                crate::input::KeybindAction::Dictate
+            ))
+        ));
+    }
+
+    #[test]
+    fn dictate_never_shares_a_default_chord_with_another_action() {
+        let kb = Config::default().keybinds();
+        let dictate = binding_triggers(&kb.dictate);
+        assert_eq!(dictate.len(), 1);
+        let same = [
+            &kb.help,
+            &kb.settings,
+            &kb.close_workspace,
+            &kb.new_workspace,
+            &kb.new_worktree,
+            &kb.rename_workspace,
+            &kb.reload_config,
+            &kb.split_vertical,
+            &kb.split_horizontal,
+            &kb.usage,
+            &kb.crons,
+            &kb.learn,
+            &kb.detach,
+            &kb.toggle_sidebar,
+            &kb.close_tab,
+            &kb.rename_tab,
+            &kb.rename_pane,
+        ]
+        .into_iter()
+        .filter(|other| binding_triggers(other) == dictate)
+        .count();
+        assert_eq!(same, 0);
+    }
+
+    #[test]
+    fn dictate_can_be_rebound_or_disabled_and_a_clash_is_reported() {
+        let config: Config = toml::from_str("[keys]\ndictate = \"prefix+shift+m\"").unwrap();
+        assert_eq!(
+            config.keybinds().dictate.label().as_deref(),
+            Some("prefix+shift+m")
+        );
+        let config: Config = toml::from_str("[keys]\ndictate = \"\"").unwrap();
+        assert!(config.keybinds().dictate.bindings.is_empty());
+        let config: Config = toml::from_str(
+            "[keys]\nclose_workspace = \"prefix+shift+d\"\ndictate = \"prefix+shift+d\"",
+        )
+        .unwrap();
+        let diagnostics = config.collect_diagnostics();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.contains("keys.dictate") && d.contains("keys.close_workspace")),
+            "{diagnostics:?}"
         );
     }
 
