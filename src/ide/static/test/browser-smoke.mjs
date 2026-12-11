@@ -76,15 +76,28 @@ try {
  const oversize=Buffer.concat([boundary,Buffer.from([0])]);
  assert.equal((await httpRpc('attachment.stage',attachmentParams('oversize',oversize))).data.error.code,'attachment_too_large');
  assert.equal((await httpRpc('agent.prompt',{target:'nope',text:'x'.repeat(256*1024)})).status,413);
- assert.equal((await httpRpc('attachment.stage',{data_base64:'x'.repeat(24*1024*1024)})).status,413);
+ // Read the real early HTTP refusal while streaming the oversized envelope.
+ // fetch can discard a valid 413 when the bounded server drain closes mid-upload.
+ const oversizedEnvelope=JSON.stringify({id:'oversized',method:'attachment.stage',params:{data_base64:'x'.repeat(24*1024*1024)}});
+ const oversizedStatus=await new Promise((resolve,reject)=>{
+  const address=new URL(origin);const socket=createConnection({host:address.hostname,port:Number(address.port)});
+  const bytes=Buffer.from(oversizedEnvelope);let offset=0;let response='';let finished=false;
+  const stop=(error,status)=>{if(finished)return;finished=true;socket.destroy();error?reject(error):resolve(status);};
+  const pump=()=>{if(finished || offset>=bytes.length)return;const chunk=bytes.subarray(offset,offset+65536);offset+=chunk.length;if(socket.write(chunk))setImmediate(pump);else socket.once('drain',pump);};
+  socket.on('connect',()=>{socket.write(`POST /api/rpc HTTP/1.1\r\nHost: ${address.host}\r\nCookie: ${cookie}\r\nX-Mercury-IDE: 1\r\nContent-Type: application/json\r\nContent-Length: ${bytes.length}\r\nConnection: close\r\n\r\n`);pump();});
+  socket.on('data',chunk=>{response+=chunk.toString();const match=response.match(/^HTTP\/1\.1 (\d{3}) /);if(match)stop(null,Number(match[1]));});
+  socket.on('error',error=>stop(error));socket.on('end',()=>{if(!finished)stop(Error('missing oversized HTTP status'));});socket.setTimeout(10000,()=>stop(Error('oversized HTTP timeout')));
+ });
+ assert.equal(oversizedStatus,413);
  console.log('HTTP auth, cookie redirect, CSRF, PNG bytes, 16MiB boundary, size refusal and 21st server attachment: PASS');
- start(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--remote-debugging-port=0','--user-data-dir='+base+'/chrome','about:blank']);
+ start(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',['--headless=new','--disable-gpu','--password-store=basic','--use-mock-keychain','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--remote-debugging-port=0','--user-data-dir='+base+'/chrome','about:blank']);
  const port=await until(async()=>Number((await readFile(base+'/chrome/DevToolsActivePort','utf8')).split('\n')[0]));
  const targets=await (await fetch('http://127.0.0.1:'+port+'/json')).json();
  ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
  let id=0; const pending=new Map();const errors=[];const failures=[];const prompts=[];
  ws.onmessage=(event)=>{const m=JSON.parse(event.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);m.error?p?.reject(Error(JSON.stringify(m.error))):p?.resolve(m.result);} else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails);else if(m.method==='Log.entryAdded'&&m.params.entry.level==='error')errors.push(m.params.entry);else if(m.method==='Network.responseReceived'&&m.params.response.status>=400)failures.push({url:m.params.response.url,status:m.params.response.status});else if(m.method==='Network.requestWillBeSent'&&m.params.request.postData?.includes('agent.prompt')) prompts.push(m.params.request.postData);};
- const cmd=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));});
+ const cmd=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;const timer=setTimeout(()=>{pending.delete(n);reject(Error('CDP command timed out: '+method));},30000);pending.set(n,{resolve:value=>{clearTimeout(timer);resolve(value);},reject:error=>{clearTimeout(timer);reject(error);}});ws.send(JSON.stringify({id:n,method,params}));});
+ ws.onclose=()=>{for(const p of pending.values())p.reject(Error('CDP connection closed'));pending.clear();};
  const evaluate=async(expression)=>{const r=await cmd('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
  await cmd('Runtime.enable');await cmd('Log.enable');await cmd('Network.enable');await cmd('Page.enable');
  await cmd('Page.navigate',{url});

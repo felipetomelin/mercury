@@ -25,7 +25,12 @@ Somente bibliotecas nativas do Node (incluindo WebSocket/CDP). `MERCURY_BIN`
 e `CHROME_BIN` podem indicar outros binários. O scratch padrão é
 `.cache/ide-smoke` no repositório; sockets ficam no scratch e precisam de caminho
 curto o suficiente para Unix. HOME/XDG, homes de agentes, staging e Chrome são
-isolados; HERMES_HOME não é herdado. Learn/Knowledge e preparação automática de
+isolados; HERMES_HOME não é herdado. Chrome usa `--disable-gpu`,
+`--password-store=basic` e `--use-mock-keychain` para não depender da GPU/keychain
+pessoal. Cada comando CDP tem timeout de 30 s e uma conexão encerrada rejeita
+comandos pendentes; timeout é falha real, não PASS. O negativo >24 MiB transmite
+HTTP em chunks e lê o 413 precoce, evitando que fetch o descarte com EPIPE quando
+o servidor fecha após seu drain limitado. Learn/Knowledge e preparação automática de
 integrações ficam desligados. Filhos e temporários são removidos em `finally`.
 O clipboard textual é restaurado após a verificação de cópia.
 
