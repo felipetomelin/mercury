@@ -105,8 +105,92 @@ other denied-method assertions and adding no permissive prefix match. The full
 IDE-focused suite then passed. Raw failed run is retained in
 `/Users/ftomelin/.hermes/cache/scratch/mercury-next-final/`; it is not PASS.
 
-Pending corrected committed source HEAD and full serial rerun. This section must not
-be interpreted as a passing final gate until populated from actual execution.
+## Successful final source gates
+
+Exact clean source HEAD: `64bd4595be448162f19a6a76a5ad5365b3a00c35`.
+All gates ran serially and completed with real exit 0. The runner verified that
+HEAD remained identical and `git status --porcelain` stayed empty at the end
+(2026-12-11T17:43:09-03:00). Full command arrays, environment, per-gate exit codes
+and SHA-256 are retained in
+`/Users/ftomelin/.hermes/cache/scratch/mercury-next-verified/results.json`.
+
+| Gate | Exit | Result |
+|---|---:|---|
+| cargo fmt --all --check | 0 | PASS |
+| cargo clippy --offline --workspace --all-targets --locked -- -D warnings | 0 | PASS |
+| cargo test --offline --workspace --locked --quiet -- --test-threads=1 | 0 | 4438 passed, 0 failed, 17 ignored, 44 summaries |
+| node --test src/ide/static/test/lib.test.mjs | 0 | 19 passed, 0 failed |
+| python3 -m unittest scripts.test_install_local scripts.release.test_release | 0 | 39 passed |
+| cargo build --offline --locked | 0 | PASS |
+| node src/ide/static/test/browser-smoke.mjs | 0 | Full real Chrome/server smoke PASS |
+| git diff --check | 0 | PASS |
+
+Delta from baseline: **+2 Rust** (HTTP queue boundary and stale displayed terminal)
+and **+2 JS** (pinned queue request and five-state/queued-only cancellation).
+No baseline tests were skipped or relaxed. The obsolete deny fixture was updated
+to test nonexistent methods after those exact required methods became allowed.
+
+Absolute logs in the verified directory: `fmt.log`, `clippy.log`, `workspace.log`,
+`node.log`, `python.log`, `build.log`, `browser.log`. Key SHA-256:
+
+```text
+workspace.log 8748b9959a3645a543abf82aa2707908a7160c9365a1dcd87376e59a7567e1e9
+browser.log   1ad335410d2420ed250183b2a2c13104840c8df864e6a43a41cde026690605bf
+```
+
+The new real-browser flow verifies explicit enqueue/list against HTTP/socket,
+matching pane/terminal readback and stale-terminal refusal, draft clear only on
+confirmed success, pause/resume, cancellation and refusal to cancel again,
+keyboard traversal to Fila, no persisted draft, no automatic prompt/retry after
+refusal, all visible controls >=44px and zero overflow at 1440/390. A real older
+queue.list response is held across pause and released last: it cannot overwrite
+the newer paused state. Runtime exceptions/HTTP failures are asserted empty before
+the deliberately induced auth/offline cases. Sending/confirmation/failure semantics
+are exercised by Rust synthetic-runtime tests, not a real provider in the browser.
+
+## Interrupted smoke attempts and harness correction
+
+The corrected product HEAD `fc9efddcf70c5ceb3aaf98d7959ecfe386bbcb67` passed all
+non-browser gates twice (`mercury-next-final2` and `mercury-next-final3`), but those
+browser runs stalled before the first renderer assertions. Their **-15** exits
+were caused by this worker explicitly SIGTERMing the exclusive smoke Node,
+Mercury server/IDE and Chrome PIDs after the stall. They were not an automatic
+timeout, a shared-process kill, a test failure counted as PASS, or a complete run.
+The older runner itself returned 0 despite the child -15; the runner now forwards
+nonzero child exit codes (Unix -15 appears as shell 241). Logs were preserved.
+
+Added bounded CDP calls exposed the exact pending command: `Page.navigate`, with
+real exit 1 in `mercury-next-final3/browser-diagnostic.log`. Chrome browser-level
+CDP remained responsive while renderer evaluation did not. Renderer sampling
+showed a wait, not JavaScript busy-loop evidence. A shorter scratch path did not
+resolve it, so no path-length root cause is claimed. Headless Chrome with
+`--disable-gpu --password-store=basic --use-mock-keychain` completed the entire
+smoke, both through an experimental wrapper and then without any wrapper after
+those test-only flags were put into the harness. The successful full serial run
+above used the normal Chrome executable. Which individual OS subsystem caused
+the stall has not been isolated; the documented test environment no longer
+depends on host GPU/keychain. Product code was not changed for this issue.
+
+A separate retry failed with EPIPE during an oversized HTTP upload. The server
+may send its real 413 immediately then close after a bounded drain while Node
+fetch is still writing; fetch can discard the early response as EPIPE/ECONNRESET.
+The harness now streams that oversized envelope with backpressure and reads the
+actual HTTP status concurrently; **the 413 assertion remains unchanged**. It does
+not retry an agent action, ignore a network failure or fabricate a response.
+CDP calls now fail after 30 s and pending calls reject on close, guaranteeing an
+observable failed smoke rather than an indefinite command wait.
+
+## Final report commit and cleanup
+
+This report is a documentation-only follow-up to the tested source HEAD above;
+no product changes follow that SHA. Any additional final-HEAD verification is
+recorded separately in
+`/Users/ftomelin/.hermes/cache/scratch/mercury-next-final-head/results.json`, whose
+`sha`, `sha_after`, `status_after`, logs and real child exit codes must be checked
+rather than inferred from this document or a wrapper exit alone. Logs are retained;
+only worker-owned fixtures, sockets, diagnostic wrappers and integration target
+are removed after validation. Independent final-head review is still the parent’s
+responsibility, not a verdict supplied by this implementation report.
 
 ## Acceptance limits
 
