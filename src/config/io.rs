@@ -5,6 +5,7 @@ use tracing::warn;
 use super::{model::LoadedConfig, Config, CONFIG_PATH_ENV_VAR};
 
 const KNOWN_TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
+    "agent_profiles",
     "advanced",
     "attachments",
     "experimental",
@@ -424,6 +425,14 @@ fn load_live_config_from_str(content: &str) -> Result<LoadedConfig, Vec<String>>
         &mut diagnostics,
         &mut invalid_sections,
         |section| config.attachments = section,
+    );
+    load_live_section(
+        table,
+        "agent_profiles",
+        "agent profile config",
+        &mut diagnostics,
+        &mut invalid_sections,
+        |section| config.agent_profiles = section,
     );
     load_live_section(
         table,

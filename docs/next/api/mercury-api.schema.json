@@ -1341,6 +1341,7 @@
         "AgentStartParams": {
           "properties": {
             "args": {
+              "description": "Agent argv, or exactly [\"--mercury-profile\", \"NAME\"] for a server-configured launch preset.",
               "items": {
                 "type": "string"
               },
@@ -4387,6 +4388,58 @@
           ],
           "type": "object"
         },
+        "QueueCancelParams": {
+          "properties": {
+            "item_id": {
+              "type": "string"
+            },
+            "queue_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "queue_id",
+            "item_id"
+          ],
+          "type": "object"
+        },
+        "QueueEnqueueParams": {
+          "properties": {
+            "target": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "text"
+          ],
+          "type": "object"
+        },
+        "QueueListParams": {
+          "properties": {
+            "queue_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "QueueTarget": {
+          "properties": {
+            "queue_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "queue_id"
+          ],
+          "type": "object"
+        },
         "ReadFormat": {
           "enum": [
             "text",
@@ -6881,6 +6934,86 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/HistoryResolveParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "queue.enqueue",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/QueueEnqueueParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "queue.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/QueueListParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "queue.pause",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/QueueTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "queue.resume",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/QueueTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "queue.cancel",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/QueueCancelParams"
             }
           },
           "required": [
@@ -9652,6 +9785,41 @@
           ],
           "type": "string"
         },
+        "MessageInfo": {
+          "properties": {
+            "created_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/schemas/success_response/$defs/MessageState"
+            },
+            "text": {
+              "description": "Cleared after a submission attempt or terminal state.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "text",
+            "created_at_ms",
+            "state"
+          ],
+          "type": "object"
+        },
+        "MessageState": {
+          "enum": [
+            "queued",
+            "sending",
+            "sent",
+            "cancelled",
+            "failed"
+          ],
+          "type": "string"
+        },
         "NotificationShowReason": {
           "enum": [
             "shown",
@@ -11027,6 +11195,36 @@
             }
           ]
         },
+        "QueueInfo": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/MessageInfo"
+              },
+              "type": "array"
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "paused": {
+              "type": "boolean"
+            },
+            "terminal_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "pane_id",
+            "terminal_id",
+            "paused",
+            "items"
+          ],
+          "type": "object"
+        },
         "ReadFormat": {
           "enum": [
             "text",
@@ -11386,6 +11584,25 @@
               "required": [
                 "type",
                 "agents"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "queues": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/QueueInfo"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "queue_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "queues"
               ],
               "type": "object"
             },

@@ -1,0 +1,21 @@
+# Fila de mensagens e perfil de agente
+
+Decisão: adotar somente fila explícita de texto e presets de lançamento, conforme ADR 0002. Não criar agentes por prompt nem habilitar acesso total sem aprovação.
+
+## Fila
+
+O servidor mantém filas em memória, identificadas pelo par imutável `(pane_id, terminal_id)` resolvido no enqueue. Cada item tem `id`, `text`, `created_at_ms` e `state` (`queued`, `sending`, `sent`, `cancelled`, `failed`). Não persistir filas, textos, erros de transporte ou prompts em logs, snapshots, outbox ou handoff. Reiniciar o servidor descarta tudo. O ledger/outbox do Cron é referência de ownership, não de durabilidade para prompts que podem conter segredos.
+
+O App é o único escritor. API e dispatcher executam no mesmo loop; o tick apenas consulta confirmações com `try_recv`, nunca espera na PTY. Cada fila tem no máximo um envio em voo; filas diferentes progridem independentemente. FIFO entre itens elegíveis. Antes de reservar um item, verificar destino exato, `agent_status == Idle`, `interactive_ready` e ausência de `launch_pending`. `Done` não é `Idle`. A chamada usa o próprio `queue_agent_prompt` de `agent.prompt`, preservando a verificação do processo em primeiro plano e o envio texto + Enter. Nenhum caminho PTY paralelo é criado.
+
+Uma confirmação significa submissão à PTY, não aceite nem conclusão do turno. Após uma tentativa, exigir um novo `state_change_seq` e estado Idle antes do próximo envio da mesma fila, evitando drenar a fila sobre um snapshot Idle antigo. Ausência de transição pode exigir intervenção explícita; não inventar confirmação de turno. Troca de destino invalida itens pendentes; mesmo pane com outro terminal nunca os recebe. Isto não fornece identidade atômica de conversa: conforme `docs/dev/voice-draft-tui.md`, a fila não habilita envio por voz e só recebe texto digitado com ação explícita.
+
+Pausa impede novas reservas, mas não desfaz `sending`; cancelamento só aceita `queued`. `sending` que perde confirmação, expira após 30 segundos ou devolve erro vira `failed`, nunca é reenviado automaticamente, mesmo se texto/Enter puderem já ter chegado. TTL fixo de 24 horas para itens e retenção, 64 KiB de UTF-8 por texto, 64 itens por fila e 1024 no servidor, incluindo histórico retido. Estados terminais apagam texto imediatamente; TTL libera histórico e filas vazias. Limites são verificados antes de alocar. Relógio monotônico injetado nas operações; timestamp civil só para exibição. Não aceitar caracteres de controle exceto tab e newline no texto.
+
+API: `queue.enqueue`, `queue.list`, `queue.pause`, `queue.resume`, `queue.cancel`. List/pause/resume usam o id estável da fila retornado por enqueue; cancel usa fila + id do item. CLI: `mercury queue add TARGET TEXT`, `list [QUEUE_ID]`, `pause QUEUE_ID`, `resume QUEUE_ID`, `cancel QUEUE_ID ITEM_ID`. A CLI pode expor texto no histórico do shell, como `agent prompt`; não registrar texto no servidor. Eventos públicos ficam fora desta versão; list é a consulta autoritativa.
+
+## Perfil de agente
+
+`[agent_profiles.<nome>]` guarda `kind` obrigatório e `model`, `effort`, `instructions` opcionais em config. A CLI recebe `--profile NOME`; `agent.start` usa `args = ["--mercury-profile", "NOME"]`, expandido pelo servidor antes do lançamento. Isto preserva os construtores e consumidores atuais de AgentStartParams sem mudanças na shell. O kind informado deve coincidir. É apenas preset de lançamento, sem mutação de agente em execução. Perfis não contêm argumentos livres nem opções de aprovação. Recusar combinação de perfil com args livres para evitar overrides ambíguos.
+
+Suporte inicial limitado ao que os caminhos e CLIs existentes permitem: Claude usa `--model`, `--effort`, `--append-system-prompt`; Codex usa `--model`, `--config model_reasoning_effort=...`. Instruções no Codex e perfis para outros agentes são rejeitados, não ignorados. Valores são argumentos separados, validados e escapados pelo caminho existente de lançamento. Config é persistente: instruções de perfil não devem conter segredos. Testes usam relógio e submissor falsos, cobrem FIFO, prontidão, pausa, cancelamento, TTL, limites, falha desconhecida sem retry, reset, substituição de destino e independência entre filas.
