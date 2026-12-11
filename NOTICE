@@ -17,3 +17,9 @@ Vendored and packaged components retain their respective licenses and notices,
 including portable-pty and Microsoft.Windows.Console.ConPTY. Ghostty terminal
 components are attributed in their source and package metadata. This notice
 does not replace or change the terms of those components.
+
+Brand assets (assets/brand) embed outlines of IBM Plex Mono, Copyright 2017 IBM
+Corp. with Reserved Font Name "Plex", licensed under the SIL Open Font License
+1.1 (assets/brand/OFL-IBM-Plex.txt). No font files are redistributed; only
+vector outlines of the letters in the wordmark and hero. Reserved Font Name
+"Plex" applies to the font software, not to these outlines.

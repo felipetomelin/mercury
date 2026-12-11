@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/mercury/hero.svg" alt="Mercury — seus agentes de programação em um terminal" width="100%" />
+  <img src="assets/mercury/hero.svg" alt="Mercury: Saiba qual agente está esperando. Wordmark e glifo m sobre fundo grafite escuro." width="100%" />
 </p>
 
 <p align="center">
-  <strong>Um workspace no terminal para Codex e Claude Code.</strong><br />
-  Sessões persistentes, uso das contas, agendamentos guiados e memória Markdown local.
+  <strong>Saiba qual agente está esperando.</strong><br />
+  Um workspace no terminal para Claude Code e Codex: sessões persistentes, uso das contas, agendamentos guiados e memória Markdown local.
 </p>
 
 <p align="center">
@@ -13,9 +13,11 @@
   <a href="README.md">English</a>
 </p>
 
-O Mercury reúne os CLIs de programação que você já utiliza em um workspace
-persistente. Mantenha terminais ativos ao desconectar a interface, acompanhe os
-limites informados pelas contas, agende tarefas e consulte suas notas Markdown.
+O Mercury é um workspace no terminal para Claude Code e Codex. As sessões
+continuam rodando quando você desconecta. A barra lateral ordena por atenção:
+primeiro as que esperam por você, depois as que terminaram e você ainda não
+abriu, por último as que seguem trabalhando. Uso, agendamentos e memória
+Markdown local ficam na mesma janela, e uma IDE web local mostra a mesma lista.
 
 ## Na prática
 
