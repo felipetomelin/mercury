@@ -318,6 +318,51 @@ fn static_pages_need_no_token_but_host_is_checked() {
 }
 
 #[test]
+fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
+    let h = Harness::new();
+    let headers = vec![("Host", h.host())];
+    let mut assets = Vec::new();
+    for path in ["/", "/app.js", "/style.css"] {
+        let (status, head, body) = h.request("GET", path, &headers, "");
+        assert_eq!(status, 200, "{path}");
+        assert!(
+            head.contains("content-security-policy: default-src 'self'; frame-ancestors 'none'"),
+            "{path}: {head}"
+        );
+        assert!(
+            !body.contains("http://") && !body.contains("https://"),
+            "{path}"
+        );
+        assets.push(body);
+    }
+    let (_, css_head, _) = h.request("GET", "/style.css", &headers, "");
+    assert!(css_head.contains("text/css"), "{css_head}");
+    // Sem script ou estilo inline, que a CSP bloquearia.
+    let html = &assets[0];
+    assert!(!html.contains("style=") && !html.contains(" onclick="));
+    assert!(html.contains(r#"<script src="/app.js"></script>"#));
+    assert!(html.contains(r#"href="/style.css""#));
+    assert_eq!(html.matches("<script").count(), 1);
+    // Rótulos de estado: forma + palavra.
+    let js = &assets[1];
+    for label in [
+        "precisa de você",
+        "trabalhando sozinho",
+        "terminou e não visto",
+    ] {
+        assert!(js.contains(label), "{label}");
+    }
+    for glyph in ["×", "◐", "✓"] {
+        assert!(js.contains(glyph), "{glyph}");
+    }
+    // Tema escuro por padrão, claro disponível.
+    assert!(html.contains(r#"data-theme="dark""#));
+    assert!(assets[2].contains("--bg:#0C161F") && assets[2].contains("--bg:#F6F8F7"));
+    assert!(assets[2].contains("IBM Plex Mono"));
+    assert!(!assets[2].contains("@font-face") && !assets[2].contains("@import"));
+}
+
+#[test]
 fn events_require_token_and_stream_backend_lines_as_sse() {
     let h = Harness::new();
     let path = "/api/events";
