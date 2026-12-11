@@ -140,6 +140,7 @@ fn attention_command() -> Command {
     Command::new("attention")
         .about("Show agents that need you, are working, or finished unseen")
         .arg(json_flag())
+        .arg(flag("mark-seen").help("Mark the finished agents shown as seen on the server"))
 }
 
 fn ide_command() -> Command {

@@ -1,6 +1,7 @@
 //! Servidor local da IDE web (ADR 0005).
 //!
-//! Escuta só em `127.0.0.1`, exige token por sessão, confere `Host` e `Origin`,
+//! Escuta só em `127.0.0.1`, exige token por sessão (inclusive nas páginas),
+//! confere `Host` e `Origin`,
 //! e repassa ao socket JSON local apenas uma allowlist de métodos. HTTP/1.1
 //! mínimo sobre `std::net`: `hyper` só existe no lockfile como dependência
 //! transitiva, e promovê-la a direta exigiria alterar o `Cargo.lock`. Eventos
@@ -29,6 +30,12 @@ const MAX_CONNECTIONS: usize = 64;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const DRAIN_LIMIT: u64 = 1024 * 1024;
 
+/// Cookie de sessão da página (HttpOnly, SameSite=Strict); o valor é o token.
+const SESSION_COOKIE: &str = "mercury_ide";
+/// Cabeçalho exigido em `POST /api/rpc` quando a credencial é só o cookie: um
+/// cabeçalho customizado não sai de outra origem sem preflight, que não há CORS para aprovar.
+const CSRF_HEADER: &str = "x-mercury-ide";
+
 const INDEX_HTML: &str = include_str!("static/index.html");
 const APP_JS: &str = include_str!("static/app.js");
 const STYLE_CSS: &str = include_str!("static/style.css");
@@ -39,6 +46,8 @@ const STYLE_CSS: &str = include_str!("static/style.css");
 /// `command.invoke` e os hooks `learn.claude_*`.
 const ALLOWED_METHODS: &[&str] = &[
     "session.snapshot",
+    "attention.get",
+    "attention.mark_seen",
     "usage.snapshot",
     "route.preview",
     "knowledge.request",
@@ -158,9 +167,10 @@ impl IdeServer {
         &self.shared.token
     }
 
-    /// URL com o token no fragmento: o navegador não o envia ao servidor.
+    /// URL de entrada: o servidor valida `?t=` uma vez, define o cookie de sessão e
+    /// redireciona para `/` sem o token na URL.
     pub fn url(&self) -> String {
-        format!("http://{}/#token={}", self.addr, self.token())
+        format!("http://{}/?t={}", self.addr, self.token())
     }
 }
 
@@ -262,10 +272,6 @@ impl Route {
             _ => None,
         }
     }
-
-    fn is_api(&self) -> bool {
-        matches!(self, Self::Rpc | Self::Events | Self::Attention)
-    }
 }
 
 fn handle_connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
@@ -295,19 +301,37 @@ fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
     if request.method != verb {
         return Err(Response::text(405, "method not allowed"));
     }
-    if route.is_api() {
-        if let Some(origin) = request.header("origin") {
-            if !origin_allowed(origin, shared.port) {
-                return Err(Response::text(403, "forbidden origin"));
+    if let Some(origin) = request.header("origin") {
+        if !origin_allowed(origin, shared.port) {
+            return Err(Response::text(403, "forbidden origin"));
+        }
+    }
+    let bearer_ok = request
+        .header("authorization")
+        .and_then(bearer)
+        .is_some_and(|provided| token_matches(&shared.token, provided));
+    let cookie_ok = request
+        .cookie(SESSION_COOKIE)
+        .is_some_and(|provided| token_matches(&shared.token, provided));
+    // A entrada troca o token por cookie e sempre limpa a query por redirect.
+    if matches!(route, Route::Index) {
+        if let Some(provided) = request.query_param("t") {
+            if !token_matches(&shared.token, provided) {
+                return Err(Response::text(401, "unauthorized"));
             }
+            return Err(Response::redirect_with_session_cookie(
+                "/",
+                SESSION_COOKIE,
+                &shared.token,
+            ));
         }
-        let authorized = request
-            .header("authorization")
-            .and_then(bearer)
-            .is_some_and(|provided| token_matches(&shared.token, provided));
-        if !authorized {
-            return Err(Response::text(401, "unauthorized"));
-        }
+    }
+    if !bearer_ok && !cookie_ok {
+        return Err(Response::text(401, "unauthorized"));
+    }
+    // Cookie sozinho em POST não basta: exige Bearer ou o cabeçalho customizado.
+    if !bearer_ok && request.method == "POST" && request.header(CSRF_HEADER).is_none() {
+        return Err(Response::text(403, "missing csrf header"));
     }
 
     let body = http::read_body(stream, &request, head.leftover, MAX_BODY_BYTES)?;
@@ -376,6 +400,27 @@ fn attention(shared: &Shared) -> Response {
     use crate::api::schema::{ResponseResult, SuccessResponse};
     use crate::attention::{reduce, SeenCompletions};
 
+    // Servidor atual: o "visto" mora nele (`attention.get`).
+    let request = json!({"id": "ide:attention", "method": "attention.get", "params": {}});
+    match shared.backend.call(request) {
+        Ok(value) => {
+            if value.pointer("/error/code").and_then(Value::as_str) != Some("invalid_request") {
+                return match serde_json::from_value::<SuccessResponse>(value) {
+                    Ok(SuccessResponse {
+                        result: ResponseResult::AttentionList { entries },
+                        ..
+                    }) => match serde_json::to_value(entries) {
+                        Ok(value) => Response::json(200, &value),
+                        Err(_) => Response::text(502, "backend unavailable"),
+                    },
+                    _ => Response::text(502, "backend unavailable"),
+                };
+            }
+        }
+        Err(error) => return backend_failure(&error),
+    }
+
+    // Servidor antigo sem `attention.get`: sem "visto", toda conclusão conta como não vista.
     let request = json!({"id": "ide:attention", "method": "session.snapshot", "params": {}});
     let value = match shared.backend.call(request) {
         Ok(value) => value,
@@ -386,7 +431,6 @@ fn attention(shared: &Shared) -> Response {
             result: ResponseResult::SessionSnapshot { snapshot },
             ..
         }) => {
-            // Sem "visto" persistido: toda conclusão atual conta como não vista (igual ao CLI).
             let entries = reduce(&snapshot.agents, &SeenCompletions::default());
             match serde_json::to_value(entries) {
                 Ok(value) => Response::json(200, &value),
