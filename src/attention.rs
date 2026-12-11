@@ -31,6 +31,19 @@ pub enum Attention {
 }
 
 impl Attention {
+    /// Estado de atenção de um agente já projetado pelo cliente da TUI
+    /// (`EndpointAgentPresentation`): `Blocked` precisa de você, `Done` é conclusão
+    /// ainda não vista (vira `Idle` ao focar) e `Working` trabalha sozinho.
+    /// `Idle`/`Unknown` não alertam. É a mesma fonte do toast de conclusão.
+    pub fn from_projected_status(status: AgentStatus) -> Option<Self> {
+        match status {
+            AgentStatus::Blocked => Some(Self::NeedsYou),
+            AgentStatus::Done => Some(Self::FinishedUnseen),
+            AgentStatus::Working => Some(Self::Working),
+            AgentStatus::Idle | AgentStatus::Unknown => None,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::NeedsYou => "precisa de você",
