@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod agents;
 pub mod attachments;
+pub mod attention;
 pub mod commands;
 pub mod common;
 pub mod cron;
@@ -23,6 +24,7 @@ pub mod worktrees;
 
 pub use agents::*;
 pub use attachments::*;
+pub use attention::*;
 pub use commands::*;
 pub use common::*;
 pub use cron::*;
@@ -89,6 +91,10 @@ pub enum Method {
     ClientShellSurfaceSet(ClientShellSurfaceSetParams),
     #[serde(rename = "session.snapshot")]
     SessionSnapshot(EmptyParams),
+    #[serde(rename = "attention.get")]
+    AttentionGet(EmptyParams),
+    #[serde(rename = "attention.mark_seen")]
+    AttentionMarkSeen(AttentionMarkSeenParams),
     #[serde(rename = "workspace.create")]
     WorkspaceCreate(WorkspaceCreateParams),
     #[serde(rename = "workspace.list")]
