@@ -322,7 +322,7 @@ fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
     let h = Harness::new();
     let headers = vec![("Host", h.host())];
     let mut assets = Vec::new();
-    for path in ["/", "/app.js", "/style.css"] {
+    for path in ["/", "/app.js", "/style.css", "/lib.js"] {
         let (status, head, body) = h.request("GET", path, &headers, "");
         assert_eq!(status, 200, "{path}");
         assert!(
@@ -335,16 +335,28 @@ fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
         );
         assets.push(body);
     }
+    let (favicon_status, _, favicon_body) = h.request("GET", "/favicon.ico", &headers, "");
+    assert_eq!(favicon_status, 204);
+    assert!(favicon_body.is_empty());
+    let (_, lib_head, _) = h.request("GET", "/lib.js", &headers, "");
+    assert!(lib_head.contains("javascript"));
     let (_, css_head, _) = h.request("GET", "/style.css", &headers, "");
     assert!(css_head.contains("text/css"), "{css_head}");
     // Sem script ou estilo inline, que a CSP bloquearia.
     let html = &assets[0];
     assert!(!html.contains("style=") && !html.contains(" onclick="));
-    assert!(html.contains(r#"<script src="/app.js"></script>"#));
+    assert!(html.contains(r#"<script type="module" src="/app.js"></script>"#));
+    assert!(html.contains("Copiar rascunho"));
+    assert!(html.contains("ditado disponível na TUI (prefix+shift+v) nesta versão"));
+    assert!(html.contains(r#"id="dictate" aria-disabled="true""#));
     assert!(html.contains(r#"href="/style.css""#));
     assert_eq!(html.matches("<script").count(), 1);
     // Rótulos de estado: forma + palavra.
-    let js = &assets[1];
+    let js = &assets[3];
+    assert!(assets[1].contains("credentials: 'same-origin'"));
+    assert!(assets[1].contains("X-Mercury-Requested"));
+    assert!(assets[1].contains("attachment.stage"));
+    assert!(assets[1].contains("agent.prompt"));
     for label in [
         "precisa de você",
         "trabalhando sozinho",

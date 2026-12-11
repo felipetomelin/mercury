@@ -31,6 +31,7 @@ const DRAIN_LIMIT: u64 = 1024 * 1024;
 
 const INDEX_HTML: &str = include_str!("static/index.html");
 const APP_JS: &str = include_str!("static/app.js");
+const LIB_JS: &str = include_str!("static/lib.js");
 const STYLE_CSS: &str = include_str!("static/style.css");
 
 /// Métodos da API JSON que a IDE pode chamar. Lista explícita, sem prefixos:
@@ -243,6 +244,8 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
 enum Route {
     Index,
     AppJs,
+    LibJs,
+    Favicon,
     StyleCss,
     Rpc,
     Events,
@@ -255,6 +258,8 @@ impl Route {
         match path {
             "/" => Some((Self::Index, "GET")),
             "/app.js" => Some((Self::AppJs, "GET")),
+            "/lib.js" => Some((Self::LibJs, "GET")),
+            "/favicon.ico" => Some((Self::Favicon, "GET")),
             "/style.css" => Some((Self::StyleCss, "GET")),
             "/api/rpc" => Some((Self::Rpc, "POST")),
             "/api/events" => Some((Self::Events, "GET")),
@@ -314,6 +319,9 @@ fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
     let response = match route {
         Route::Index => Response::html(INDEX_HTML),
         Route::AppJs => Response::javascript(APP_JS),
+        Route::LibJs => Response::javascript(LIB_JS),
+        // Não há favicon distribuído: 204 evita um 404 automático do navegador.
+        Route::Favicon => Response::text(204, ""),
         Route::StyleCss => Response::css(STYLE_CSS),
         Route::Rpc => rpc(shared, &body),
         Route::Attention => attention(shared),
