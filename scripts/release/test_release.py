@@ -13,7 +13,9 @@ import package as P  # noqa: E402
 VERSION = "1.2.3"
 
 
-def make_dist(directory: Path, targets):
+def make_dist(directory: Path, targets, catalog=True):
+    if catalog:
+        M.build_catalog(M.CATALOG_SRC, directory)
     for t in targets:
         directory.joinpath(M.asset_name(t)).write_bytes(t["key"].encode())
         if t["ext"] == "":
@@ -46,6 +48,28 @@ class ReleaseScriptsTest(unittest.TestCase):
         self.assertEqual(m["assets"]["macos-x86_64"], "https://example.test/dl/mercury-macos-x86_64")
         self.assertEqual(m["releases"][VERSION]["sha256"], m["sha256"])
         self.assertNotIn("mercury.dev", json.dumps(m))
+
+    def test_catalog_assets_are_pinned_and_not_on_mercury_dev(self):
+        make_dist(self.dir, self.targets)
+        M.write_sums(self.dir)
+        sums = M.read_sums(self.dir / "SHA256SUMS")
+        index = (self.dir / "agent-detection-index.toml").read_text()
+        self.assertNotIn("mercury.dev", index)
+        for line in index.splitlines():
+            if line.startswith("path = "):
+                name = line.split('"')[1]
+                self.assertTrue(name.startswith("agent-detection-"))
+                self.assertIn(name, sums)
+        self.assertEqual(index.count("sha256 = "), index.count("[[agents]]"))
+        m = M.build_manifest(VERSION, "n", sums, "https://example.test/dl", 1, 1, self.targets)
+        self.assertEqual(m["agent_detection"]["sha256"], sums["agent-detection-index.toml"])
+        self.assertEqual(sums["agent-detection-index.toml"], hashlib.sha256(index.encode()).hexdigest())
+
+    def test_manifest_requires_catalog_in_sums(self):
+        make_dist(self.dir, self.targets, catalog=False)
+        M.write_sums(self.dir)
+        with self.assertRaises(ValueError):
+            M.build_manifest(VERSION, "n", M.read_sums(self.dir / "SHA256SUMS"), "https://x", 1, 1, self.targets)
 
     def test_manifest_fails_on_missing_asset_or_empty_notes(self):
         make_dist(self.dir, self.targets[:2])
