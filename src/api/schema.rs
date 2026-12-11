@@ -12,6 +12,7 @@ pub mod knowledge;
 pub mod learn;
 pub mod panes;
 pub mod plugins;
+pub mod queue;
 pub mod response;
 pub mod route;
 pub mod server;
@@ -33,6 +34,7 @@ pub use knowledge::*;
 pub use learn::*;
 pub use panes::*;
 pub use plugins::*;
+pub use queue::*;
 pub use response::*;
 pub use route::*;
 pub use server::*;
@@ -259,6 +261,16 @@ pub enum Method {
     HistorySearch(HistorySearchParams),
     #[serde(rename = "history.resolve")]
     HistoryResolve(HistoryResolveParams),
+    #[serde(rename = "queue.enqueue")]
+    QueueEnqueue(QueueEnqueueParams),
+    #[serde(rename = "queue.list")]
+    QueueList(QueueListParams),
+    #[serde(rename = "queue.pause")]
+    QueuePause(QueueTarget),
+    #[serde(rename = "queue.resume")]
+    QueueResume(QueueTarget),
+    #[serde(rename = "queue.cancel")]
+    QueueCancel(QueueCancelParams),
     #[serde(rename = "cron.add")]
     CronAdd(CronAddParams),
     #[serde(rename = "cron.preview")]

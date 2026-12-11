@@ -41,6 +41,7 @@ pub(super) fn command() -> Command {
         )
         .subcommand(config_command())
         .subcommand(cron_command())
+        .subcommand(queue_command())
         .subcommand(route_command())
         .subcommand(history_command())
         .subcommand(knowledge_command())
@@ -451,6 +452,7 @@ fn agent_command() -> Command {
                     option("timeout", "MS")
                         .help("Wait for interactive readiness (default: 30000; max: 300000)"),
                 )
+                .arg(option("profile", "NAME").help("Apply a server-configured launch preset; cannot combine with agent args"))
                 .arg(
                     Arg::new("agent_args")
                         .value_name("AGENT_ARG")
@@ -788,6 +790,38 @@ fn session_command() -> Command {
                 .about("Delete a stopped session")
                 .arg(required("name", "NAME"))
                 .arg(json_flag()),
+        )
+}
+
+fn queue_command() -> Command {
+    Command::new("queue")
+        .about("Manage ephemeral explicit-text agent queues")
+        .subcommand(
+            Command::new("add")
+                .about("Enqueue explicit text for an agent")
+                .arg(required("target", "TARGET"))
+                .arg(required("text", "TEXT")),
+        )
+        .subcommand(
+            Command::new("list")
+                .about("List in-memory queues")
+                .arg(Arg::new("queue_id").value_name("QUEUE_ID")),
+        )
+        .subcommand(
+            Command::new("pause")
+                .about("Pause queue delivery")
+                .arg(required("queue_id", "QUEUE_ID")),
+        )
+        .subcommand(
+            Command::new("resume")
+                .about("Resume queue delivery")
+                .arg(required("queue_id", "QUEUE_ID")),
+        )
+        .subcommand(
+            Command::new("cancel")
+                .about("Cancel a queued item")
+                .arg(required("queue_id", "QUEUE_ID"))
+                .arg(required("item_id", "ITEM_ID")),
         )
 }
 

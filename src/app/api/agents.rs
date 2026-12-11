@@ -108,7 +108,7 @@ impl App {
         true
     }
 
-    fn queue_agent_prompt(
+    pub(crate) fn queue_agent_prompt(
         &mut self,
         id: String,
         params: AgentPromptParams,

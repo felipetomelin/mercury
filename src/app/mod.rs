@@ -18,6 +18,7 @@ pub(crate) mod cron;
 mod custom_commands;
 mod git_refresh;
 mod ids;
+mod message_queue;
 // T010 still needs the observed-session and weekly signal producers.
 #[allow(dead_code)]
 pub(crate) mod learn;
@@ -131,10 +132,12 @@ pub struct App {
     pub(crate) usage: usage::UsageService,
     pub(crate) route: mercury_router::RouteConfig,
     pub(crate) attachments_config: crate::config::AttachmentsConfig,
+    pub(crate) agent_profiles: std::collections::BTreeMap<String, crate::config::AgentProfile>,
     pub(crate) route_refresh_in_flight: bool,
     pub(crate) route_refresh_retry_at: Option<Instant>,
     pub(crate) pending_route_previews:
         Vec<(crate::api::schema::Request, std::sync::mpsc::Sender<String>)>,
+    pub(crate) message_queues: message_queue::MessageQueues,
     pub(crate) cron: Option<cron::CronService>,
     pub(crate) cron_retry_at: Option<Instant>,
     pub(crate) cron_learn_usage_retry_at: Option<Instant>,
@@ -643,9 +646,11 @@ impl App {
             usage: usage::UsageService::new(&config.usage),
             route: config.route.clone(),
             attachments_config: config.attachments.clone(),
+            agent_profiles: config.agent_profiles.clone(),
             route_refresh_in_flight: false,
             route_refresh_retry_at: None,
             pending_route_previews: Vec::new(),
+            message_queues: Default::default(),
             cron: None,
             cron_retry_at: None,
             cron_learn_usage_retry_at: None,
@@ -1043,6 +1048,9 @@ impl App {
 
         if !invalid_section("usage") {
             self.usage.apply_config(&config.usage);
+        }
+        if !invalid_section("agent_profiles") {
+            self.agent_profiles = config.agent_profiles.clone();
         }
         if !invalid_section("attachments") {
             self.apply_attachments_config(config);
