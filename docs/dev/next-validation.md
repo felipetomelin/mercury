@@ -97,7 +97,15 @@ Retained evidence under the baseline log directory (not counted as baseline gate
 
 ## Final gates
 
-Pending final committed source HEAD and full serial rerun. This section must not
+First committed-source run on `4924e9073b205f99584e8f423ebc72e6afb0cd60`:
+fmt/clippy exited 0; workspace exited 101 because the pre-existing HTTP negative
+fixture still listed queue.enqueue/list as forbidden. That obsolete fixture
+was changed to near-prefix/nonexistent `queue.enqueues`/`queue`, preserving all
+other denied-method assertions and adding no permissive prefix match. The full
+IDE-focused suite then passed. Raw failed run is retained in
+`/Users/ftomelin/.hermes/cache/scratch/mercury-next-final/`; it is not PASS.
+
+Pending corrected committed source HEAD and full serial rerun. This section must not
 be interpreted as a passing final gate until populated from actual execution.
 
 ## Acceptance limits

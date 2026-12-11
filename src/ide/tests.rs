@@ -220,8 +220,8 @@ fn method_outside_allowlist_is_403_and_never_reaches_backend() {
         "workspace.close",
         "events.subscribe",
         "agentx.list",
-        "queue.enqueue",
-        "queue.list",
+        "queue.enqueues",
+        "queue",
         "cron",
         "",
     ] {
