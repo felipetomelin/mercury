@@ -66,6 +66,14 @@ mod terminal_theme;
 mod transcript_text;
 mod ui;
 mod update;
+#[path = "voice/dictation.rs"]
+mod voice_dictation;
+#[cfg(any(target_os = "macos", test))]
+#[path = "voice/engine.rs"]
+mod voice_engine;
+#[cfg(any(target_os = "macos", test))]
+#[path = "voice/local_dictation.rs"]
+mod voice_local_dictation;
 mod workspace;
 mod worktree;
 
@@ -225,6 +233,7 @@ const DEFAULT_CONFIG: &str = r##"# mercury configuration
 # resize_pane_right = ""  # optional, e.g. "ctrl+shift+alt+right"
 # toggle_sidebar = "prefix+b"
 # usage = "prefix+u"      # toggle the Usage view
+# dictate = "prefix+shift+v"  # start/stop dictation; needs [voice] enabled = true
 
 # Navigate-mode movement. These local shortcuts win while navigate mode is open.
 # They are independent from focus_pane_*. Do not include prefix+, esc, enter, tab, or 1..9 here.

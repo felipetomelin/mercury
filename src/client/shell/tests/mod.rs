@@ -6,6 +6,7 @@ use crate::protocol::{
 };
 use crossterm::event::MouseEvent;
 mod text_editing;
+mod voice_dictation;
 mod voice_review;
 
 pub(super) fn snapshot() -> ClientShellSnapshot {
@@ -62,6 +63,7 @@ pub(super) fn snapshot() -> ClientShellSnapshot {
             foreground_cwd: Some("/repo".into()),
             focused: true,
             right_click_passthrough: false,
+            terminal_id: Some("terminal-a".into()),
         }],
         agents: Vec::new(),
         commands: Vec::new(),

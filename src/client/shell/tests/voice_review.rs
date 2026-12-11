@@ -186,7 +186,7 @@ fn replaced_terminal_keeps_a_detached_editable_draft() {
         Some("Contexto: revise src/lib.rs")
     );
     let rows = frame_rows(&state.compose(100, 28).unwrap().frame).join("\n");
-    assert!(rows.contains("Recovered"));
+    assert!(rows.contains("Recuperado"));
     assert!(rows.contains("terminal-a"));
     assert!(!rows.contains("new-terminal"));
     paste(&mut state, " — editável");
