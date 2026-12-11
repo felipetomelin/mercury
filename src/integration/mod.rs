@@ -10,6 +10,7 @@ mod registry;
 pub(crate) mod session_restore;
 mod statusline;
 mod targets;
+pub(crate) mod third_party_skills;
 mod types;
 mod version;
 
