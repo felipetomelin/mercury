@@ -130,6 +130,7 @@ pub struct App {
     pub(crate) git_status_cache: HashMap<std::path::PathBuf, crate::workspace::GitStatusCacheEntry>,
     pub(crate) usage: usage::UsageService,
     pub(crate) route: mercury_router::RouteConfig,
+    pub(crate) attachments_config: crate::config::AttachmentsConfig,
     pub(crate) route_refresh_in_flight: bool,
     pub(crate) route_refresh_retry_at: Option<Instant>,
     pub(crate) pending_route_previews:
@@ -641,6 +642,7 @@ impl App {
             git_status_cache: HashMap::new(),
             usage: usage::UsageService::new(&config.usage),
             route: config.route.clone(),
+            attachments_config: config.attachments.clone(),
             route_refresh_in_flight: false,
             route_refresh_retry_at: None,
             pending_route_previews: Vec::new(),
@@ -1041,6 +1043,9 @@ impl App {
 
         if !invalid_section("usage") {
             self.usage.apply_config(&config.usage);
+        }
+        if !invalid_section("attachments") {
+            self.apply_attachments_config(config);
         }
         let automation_changed = (!invalid_section("knowledge")
             && self.knowledge_config != config.knowledge)

@@ -18,8 +18,9 @@ use crate::api::wait::{prompt_agent, wait_for_agent, wait_for_event, wait_for_ou
 use crate::api::{request_changes_ui, socket_path, ApiRequestMessage, ApiRequestSender, EventHub};
 use crate::ipc::{
     bind_local_listener, is_connection_closed_error, local_stream_peer_closed,
-    poll_local_stream_read, remove_socket_file_if_owned, set_local_stream_polling,
-    socket_file_identity, LocalStream, LocalStreamRead, SocketFileIdentity,
+    poll_local_stream_read, poll_local_stream_read_count, remove_socket_file_if_owned,
+    set_local_stream_polling, socket_file_identity, LocalStream, LocalStreamRead,
+    LocalStreamReadCount, SocketFileIdentity,
 };
 
 #[cfg(test)]
@@ -31,6 +32,9 @@ pub(super) const APP_RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const INITIAL_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const STREAM_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_INITIAL_REQUEST_BYTES: usize = 1024 * 1024;
+/// `attachment.stage` carries up to 16 MiB of image as base64 (~21.4 MiB) in one
+/// request line. Only that method may exceed `MAX_INITIAL_REQUEST_BYTES`.
+const MAX_ATTACHMENT_REQUEST_BYTES: usize = 24 * 1024 * 1024;
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
 pub struct ServerHandle {
@@ -313,6 +317,19 @@ fn handle_connection_with_stop(
 
     let line = line.trim();
     if line.is_empty() {
+        return Ok(());
+    }
+    if line.len() > MAX_INITIAL_REQUEST_BYTES && !is_attachment_stage_request(line) {
+        write_json_line_allow_disconnect(
+            &mut stream,
+            &ErrorResponse {
+                id: String::new(),
+                error: ErrorBody {
+                    code: "invalid_request".into(),
+                    message: "api request line is too large".into(),
+                },
+            },
+        )?;
         return Ok(());
     }
 
@@ -600,6 +617,7 @@ pub(crate) fn api_method_name(method: &Method) -> &'static str {
         Method::TabRename(_) => "tab.rename",
         Method::TabMove(_) => "tab.move",
         Method::TabClose(_) => "tab.close",
+        Method::AttachmentStage(_) => "attachment.stage",
         Method::AgentList(_) => "agent.list",
         Method::AgentGet(_) => "agent.get",
         Method::AgentRead(_) => "agent.read",
@@ -713,9 +731,27 @@ fn api_response_outcome(response: &str) -> &'static str {
 }
 
 fn read_initial_request_line(stream: &mut LocalStream) -> std::io::Result<Option<String>> {
-    read_initial_request_line_with_timeout(stream, INITIAL_REQUEST_TIMEOUT)
+    read_initial_request_line_with_extended_limit(
+        stream,
+        INITIAL_REQUEST_TIMEOUT,
+        MAX_INITIAL_REQUEST_BYTES,
+        MAX_ATTACHMENT_REQUEST_BYTES,
+    )
 }
 
+/// Cheap pre-parse check so oversized lines of other methods are refused
+/// without deserializing 20 MiB of JSON.
+fn is_attachment_stage_request(line: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct MethodOnly<'a> {
+        #[serde(borrow)]
+        method: std::borrow::Cow<'a, str>,
+    }
+    serde_json::from_str::<MethodOnly>(line)
+        .is_ok_and(|request| request.method == "attachment.stage")
+}
+
+#[cfg(all(test, windows))]
 fn read_initial_request_line_with_timeout(
     stream: &mut LocalStream,
     timeout: Duration,
@@ -723,10 +759,24 @@ fn read_initial_request_line_with_timeout(
     read_initial_request_line_with_limits(stream, timeout, MAX_INITIAL_REQUEST_BYTES)
 }
 
+#[cfg(test)]
 fn read_initial_request_line_with_limits(
     stream: &mut LocalStream,
     timeout: Duration,
     max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    read_initial_request_line_with_extended_limit(stream, timeout, max_bytes, max_bytes)
+}
+
+/// Reads one request line. Up to `max_bytes` it reads byte by byte so nothing
+/// past the newline is consumed. Beyond that (up to `extended_max_bytes`) it
+/// switches to chunked reads and extends the idle deadline while data keeps
+/// arriving; the caller decides whether the method may be that large.
+fn read_initial_request_line_with_extended_limit(
+    stream: &mut LocalStream,
+    timeout: Duration,
+    max_bytes: usize,
+    extended_max_bytes: usize,
 ) -> std::io::Result<Option<String>> {
     set_local_stream_polling(stream, true)?;
     let deadline = Instant::now() + timeout;
@@ -748,10 +798,13 @@ fn read_initial_request_line_with_limits(
                         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err));
                 }
                 if bytes.len() > max_bytes {
-                    break Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "api request line is too large",
-                    ));
+                    if extended_max_bytes <= max_bytes {
+                        break Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "api request line is too large",
+                        ));
+                    }
+                    break read_rest_of_large_line(stream, bytes, timeout, extended_max_bytes);
                 }
             }
             LocalStreamRead::Pending => {
@@ -767,6 +820,129 @@ fn read_initial_request_line_with_limits(
     };
     set_local_stream_polling(stream, false)?;
     result
+}
+
+fn read_rest_of_large_line(
+    stream: &mut LocalStream,
+    mut bytes: Vec<u8>,
+    idle_timeout: Duration,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut deadline = Instant::now() + idle_timeout;
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        match poll_local_stream_read_count(stream, &mut chunk)? {
+            LocalStreamReadCount::Closed => return Ok(None),
+            LocalStreamReadCount::Data(read) => {
+                deadline = Instant::now() + idle_timeout;
+                if let Some(newline) = chunk[..read].iter().position(|byte| *byte == b'\n') {
+                    bytes.extend_from_slice(&chunk[..=newline]);
+                    return String::from_utf8(bytes)
+                        .map(Some)
+                        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err));
+                }
+                bytes.extend_from_slice(&chunk[..read]);
+                if bytes.len() > max_bytes {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "api request line is too large",
+                    ));
+                }
+            }
+            LocalStreamReadCount::Pending => {
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "timed out reading api request",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod large_request_tests {
+    use super::*;
+    use interprocess::local_socket::traits::Listener as _;
+
+    fn pair(name: &str) -> (LocalStream, LocalStream, PathBuf) {
+        let path = std::env::temp_dir().join(format!("mercury-api-{name}-{}", std::process::id()));
+        let listener = crate::ipc::bind_local_listener(&path).unwrap();
+        let client = crate::ipc::connect_local_stream(&path).unwrap();
+        let server = listener.accept().unwrap();
+        (client, server, path)
+    }
+
+    fn writer(mut client: LocalStream, payload: Vec<u8>) -> std::thread::JoinHandle<LocalStream> {
+        std::thread::spawn(move || {
+            // The reader may refuse and hang up mid-write; that is not a failure here.
+            let _ = client.write_all(&payload);
+            let _ = client.flush();
+            client
+        })
+    }
+
+    #[test]
+    fn extended_limit_reads_a_multi_megabyte_line_slowly_fed_within_the_idle_timeout() {
+        let (client, mut server, path) = pair("large-ok");
+        let mut line = vec![b'a'; 5 * 1024 * 1024];
+        line.push(b'\n');
+        let expected = line.len();
+        let handle = writer(client, line);
+        let got = read_initial_request_line_with_extended_limit(
+            &mut server,
+            Duration::from_secs(5),
+            1024,
+            8 * 1024 * 1024,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(got.len(), expected);
+        assert!(got.ends_with('\n') && got[..expected - 1].bytes().all(|b| b == b'a'));
+        drop(handle.join().unwrap());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn extended_limit_still_has_a_hard_cap() {
+        let (client, mut server, path) = pair("large-cap");
+        let handle = writer(client, vec![b'a'; 300_000]);
+        let err = read_initial_request_line_with_extended_limit(
+            &mut server,
+            Duration::from_secs(5),
+            1024,
+            100_000,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        drop(server);
+        drop(handle.join());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn plain_limit_is_unchanged_and_only_attachment_stage_may_be_large() {
+        let (mut client, mut server, path) = pair("large-plain");
+        client.write_all(b"12345").unwrap();
+        client.flush().unwrap();
+        let err = read_initial_request_line_with_limits(&mut server, Duration::from_secs(1), 4)
+            .unwrap_err();
+        assert_eq!(err.to_string(), "api request line is too large");
+        let _ = std::fs::remove_file(path);
+
+        assert!(is_attachment_stage_request(
+            r#"{"id":"1","method":"attachment.stage","params":{}}"#
+        ));
+        assert!(is_attachment_stage_request(
+            r#"{"params":{"x":"y"},"id":"1","method":"attachment.stage"}"#
+        ));
+        assert!(!is_attachment_stage_request(
+            r#"{"id":"1","method":"pane.send_text","params":{}}"#
+        ));
+        assert!(!is_attachment_stage_request("not json"));
+    }
 }
 
 #[cfg(all(test, windows))]
