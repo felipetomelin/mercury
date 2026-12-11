@@ -659,6 +659,7 @@ pub(crate) fn api_method_name(method: &Method) -> &'static str {
         Method::PaneClose(_) => "pane.close",
         Method::UsageReportStatusline(_) => "usage.report_statusline",
         Method::UsageRefresh(_) => "usage.refresh",
+        Method::UsageSnapshot(_) => "usage.snapshot",
         Method::RoutePreview(_) => "route.preview",
         Method::Knowledge(_) => "knowledge.request",
         Method::HistorySearch(_) => "history.search",

@@ -6758,6 +6758,22 @@
         {
           "properties": {
             "method": {
+              "const": "usage.snapshot",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "route.preview",
               "type": "string"
             },
@@ -11452,6 +11468,22 @@
             },
             {
               "properties": {
+                "type": {
+                  "const": "usage_snapshot",
+                  "type": "string"
+                },
+                "usage": {
+                  "$ref": "#/schemas/success_response/$defs/UsageSnapshotInfo"
+                }
+              },
+              "required": [
+                "type",
+                "usage"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "data": true,
                 "type": {
                   "const": "knowledge",
@@ -12749,6 +12781,272 @@
             "focused",
             "pane_count",
             "agent_status"
+          ],
+          "type": "object"
+        },
+        "UsageActivityInfo": {
+          "properties": {
+            "cache_read_today": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cost_microusd_today": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "daily_tokens": {
+              "description": "Seven UTC days, oldest first. Local logs, not account quota.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "input_today": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tokens_today": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "tokens_today",
+            "cache_read_today",
+            "input_today",
+            "daily_tokens"
+          ],
+          "type": "object"
+        },
+        "UsageBudgetInfo": {
+          "properties": {
+            "level": {
+              "description": "`ok`, `warn`, `exceeded` or `unavailable`.",
+              "type": "string"
+            },
+            "limit_scaled": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "partial": {
+              "type": "boolean"
+            },
+            "resets_at_unix_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "scope": {
+              "type": "string"
+            },
+            "unit": {
+              "description": "`usd`, `tokens` or `percent`.",
+              "type": "string"
+            },
+            "used_permille": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "used_scaled": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "scope",
+            "level",
+            "unit",
+            "used_scaled",
+            "limit_scaled",
+            "partial"
+          ],
+          "type": "object"
+        },
+        "UsageCreditsInfo": {
+          "properties": {
+            "balance": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "has_credits": {
+              "type": "boolean"
+            },
+            "unlimited": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "has_credits",
+            "unlimited"
+          ],
+          "type": "object"
+        },
+        "UsageLimitInfo": {
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "resets_at_unix_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "used_permille": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window_minutes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "key",
+            "used_permille"
+          ],
+          "type": "object"
+        },
+        "UsageProviderInfo": {
+          "properties": {
+            "age_ms": {
+              "description": "Age of the reading at `generated_at_unix_ms`; absent without a reading.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "available": {
+              "description": "`false` when the provider reports no quota; `limits` is then empty and\n`unavailable_reason` explains why instead of inventing a number.",
+              "type": "boolean"
+            },
+            "credits": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/UsageCreditsInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "detail": {
+              "type": "string"
+            },
+            "limits": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/UsageLimitInfo"
+              },
+              "type": "array"
+            },
+            "observed_at_unix_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "plan_type": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "provider": {
+              "type": "string"
+            },
+            "status": {
+              "description": "Source status as shown in the TUI (`atualizado`, `desatualizado`,\n`indisponível`, `consultando`).",
+              "type": "string"
+            },
+            "unavailable_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "provider",
+            "status",
+            "detail",
+            "available",
+            "limits"
+          ],
+          "type": "object"
+        },
+        "UsageSnapshotInfo": {
+          "description": "`usage.snapshot` result: read-only view of what the Usage tab shows.\nProjected from the same in-memory model as the TUI\n(`App::usage_summary_wire`); nothing here triggers a provider query.",
+          "properties": {
+            "activity": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/UsageActivityInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "budgets": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/UsageBudgetInfo"
+              },
+              "type": "array"
+            },
+            "enabled": {
+              "description": "`false` when `[usage].enabled` is off: no providers are reported.",
+              "type": "boolean"
+            },
+            "generated_at_unix_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "providers": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/UsageProviderInfo"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "enabled",
+            "generated_at_unix_ms",
+            "providers",
+            "budgets"
           ],
           "type": "object"
         },
