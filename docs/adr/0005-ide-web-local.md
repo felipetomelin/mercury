@@ -5,3 +5,7 @@ A primeira IDE é uma aplicação web servida pelo próprio `mercury` e aberta e
 Anexos: imagem de até 16 MiB (limite atual do Mercury), até 20 arquivos por mensagem, em staging por 24 h e removidos depois. O caminho colado entra no prompt relativo ao workspace e com prefixo `@` por padrão; absoluto, aspas e prefixo são configuráveis por agente em um único ponto.
 
 O ditado na IDE usa o mesmo motor local da TUI e entrega o texto no rascunho, com **Copiar rascunho**; o envio direto só vale depois do contrato de identidade da conversa (ver `docs/dev/voice-draft-tui.md`).
+
+A página inicial também exige o token: sem ele, `GET /` responde 401 como as demais rotas, para que o servidor local não revele a própria existência. A URL impressa pelo `mercury ide` já leva o token, então o uso normal não muda.
+
+O "visto" de cada conclusão é guardado no servidor, em memória, por sessão, e compartilhado por CLI, TUI e IDE. Reiniciar o servidor zera o estado e nada é gravado em disco.
