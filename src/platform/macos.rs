@@ -732,9 +732,8 @@ fn unique_timestamp_nanos() -> u128 {
 
 /// Show a native macOS notification.
 ///
-/// Prefer `terminal-notifier` when it is installed because it can activate the
-/// hosting terminal on click. Fall back to built-in AppleScript notifications
-/// when it is not available.
+/// Prefer the packaged Mercury emitter bundle, then `terminal-notifier` (both
+/// can activate the hosting terminal on click), then built-in AppleScript.
 pub fn show_desktop_notification(title: &str, body: Option<&str>) -> std::io::Result<bool> {
     show_desktop_notification_with_command(title, body, |program| Command::new(program))
 }
@@ -744,25 +743,55 @@ fn show_desktop_notification_with_command(
     body: Option<&str>,
     mut command: impl FnMut(&str) -> Command,
 ) -> std::io::Result<bool> {
-    if show_terminal_notifier_notification(title, body, &mut command).unwrap_or(false) {
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|exe| bundled_notifier_path(&exe));
+    let activate_bundle_id = verified_terminal_bundle_identifier(&mut command);
+    show_desktop_notification_with_helpers(
+        title,
+        body,
+        bundled.as_deref(),
+        activate_bundle_id.as_deref(),
+        &mut command,
+    )
+}
+
+/// Order: packaged MercuryNotifier.app (carries the Mercury icon), then
+/// `terminal-notifier` from PATH, then osascript. The last two cannot show the
+/// Mercury icon: the banner icon belongs to the sending bundle.
+fn show_desktop_notification_with_helpers(
+    title: &str,
+    body: Option<&str>,
+    bundled_helper: Option<&Path>,
+    activate_bundle_id: Option<&str>,
+    command: &mut impl FnMut(&str) -> Command,
+) -> std::io::Result<bool> {
+    if let Some(helper) = bundled_helper {
+        let mut cmd = command(&helper.to_string_lossy());
+        build_terminal_notifier_command(&mut cmd, title, body, activate_bundle_id);
+        if run_notification_command(cmd).unwrap_or(false) {
+            return Ok(true);
+        }
+    }
+
+    if show_terminal_notifier_notification_with_options(title, body, activate_bundle_id, command)
+        .unwrap_or(false)
+    {
         return Ok(true);
     }
 
-    show_osascript_notification(title, body, &mut command)
+    show_osascript_notification(title, body, command)
 }
 
-fn show_terminal_notifier_notification(
-    title: &str,
-    body: Option<&str>,
-    command: &mut impl FnMut(&str) -> Command,
-) -> std::io::Result<bool> {
-    let activate_bundle_id = verified_terminal_bundle_identifier(command);
-    show_terminal_notifier_notification_with_options(
-        title,
-        body,
-        activate_bundle_id.as_deref(),
-        command,
-    )
+/// Absolute path of the emitter bundle installed next to the real (symlink
+/// resolved) Mercury executable by `scripts/install-local.sh`.
+fn bundled_notifier_path(exe: &Path) -> Option<PathBuf> {
+    let helper = exe
+        .canonicalize()
+        .ok()?
+        .parent()?
+        .join("MercuryNotifier.app/Contents/MacOS/MercuryNotifier");
+    helper.is_file().then_some(helper)
 }
 
 fn show_terminal_notifier_notification_with_options(
@@ -1356,6 +1385,170 @@ printf '%s\n' "$@" > "$MERCURY_NOTIFY_ARGS"
             args,
             "-e\non run argv\n-e\ndisplay notification (item 2 of argv) with title (item 1 of argv)\n-e\nend run\ntitle\nbody\n"
         );
+    }
+
+    fn notifier_test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mercury-notifier-{name}-{}-{}",
+            std::process::id(),
+            unique_timestamp_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("test dir");
+        dir
+    }
+
+    fn make_bundled_helper(lib: &Path) -> PathBuf {
+        let helper = lib.join("MercuryNotifier.app/Contents/MacOS/MercuryNotifier");
+        std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        std::fs::write(&helper, "#!/bin/sh\n").unwrap();
+        helper
+    }
+
+    #[test]
+    fn bundled_notifier_path_is_resolved_from_real_executable_through_symlink() {
+        let root = notifier_test_dir("resolve");
+        let lib = root.join("lib/mercury");
+        std::fs::create_dir_all(&lib).unwrap();
+        let exe = lib.join("mercury");
+        std::fs::write(&exe, "").unwrap();
+        let helper = make_bundled_helper(&lib);
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        let link = root.join("bin/mercury");
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+
+        let resolved = bundled_notifier_path(&link).expect("bundle next to real binary");
+        assert_eq!(resolved, helper.canonicalize().unwrap());
+        assert!(resolved.is_absolute());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bundled_notifier_path_is_none_when_bundle_is_missing() {
+        let root = notifier_test_dir("missing");
+        let exe = root.join("mercury");
+        std::fs::write(&exe, "").unwrap();
+        assert_eq!(bundled_notifier_path(&exe), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Records every program invoked with its argv; `fail` names programs that exit 1.
+    fn recording_command<'a>(log: &'a Path, fail: Vec<String>) -> impl FnMut(&str) -> Command + 'a {
+        move |program: &str| {
+            let mut cmd = Command::new("sh");
+            let script = if fail.iter().any(|name| name == program) {
+                "printf '%s|%s\\n' \"$0\" \"$*\" >> \"$MERCURY_NOTIFY_LOG\"; exit 1"
+            } else {
+                "printf '%s|%s\\n' \"$0\" \"$*\" >> \"$MERCURY_NOTIFY_LOG\""
+            };
+            cmd.arg("-c")
+                .arg(script)
+                .arg(program)
+                .env("MERCURY_NOTIFY_LOG", log);
+            cmd
+        }
+    }
+
+    fn logged_programs(log: &Path) -> Vec<String> {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn bundled_helper_is_preferred_over_terminal_notifier_with_activation() {
+        let root = notifier_test_dir("prefer");
+        let helper = make_bundled_helper(&root);
+        let log = root.join("log");
+        let mut command = recording_command(&log, vec![]);
+
+        let shown = show_desktop_notification_with_helpers(
+            "title",
+            Some("body"),
+            Some(&helper),
+            Some("com.mitchellh.ghostty"),
+            &mut command,
+        )
+        .unwrap();
+
+        assert!(shown);
+        assert_eq!(
+            logged_programs(&log),
+            vec![format!(
+                "{}|-title title -message body -activate com.mitchellh.ghostty",
+                helper.display()
+            )]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn failing_bundled_helper_falls_back_to_terminal_notifier_then_osascript() {
+        let root = notifier_test_dir("order");
+        let helper = make_bundled_helper(&root);
+        let helper_name = helper.to_string_lossy().into_owned();
+        let log = root.join("log");
+
+        let mut command = recording_command(&log, vec![helper_name.clone()]);
+        assert!(show_desktop_notification_with_helpers(
+            "t",
+            Some("b"),
+            Some(&helper),
+            None,
+            &mut command
+        )
+        .unwrap());
+        let programs: Vec<_> = logged_programs(&log)
+            .iter()
+            .map(|line| line.split('|').next().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            programs,
+            vec![helper_name.clone(), "terminal-notifier".to_owned()]
+        );
+
+        let _ = std::fs::remove_file(&log);
+        let mut command = recording_command(
+            &log,
+            vec![helper_name.clone(), "terminal-notifier".to_owned()],
+        );
+        assert!(show_desktop_notification_with_helpers(
+            "t",
+            Some("b"),
+            Some(&helper),
+            None,
+            &mut command
+        )
+        .unwrap());
+        let programs: Vec<_> = logged_programs(&log)
+            .iter()
+            .map(|line| line.split('|').next().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            programs,
+            vec![
+                helper_name,
+                "terminal-notifier".to_owned(),
+                "/usr/bin/osascript".to_owned()
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn without_bundle_terminal_notifier_is_first() {
+        let root = notifier_test_dir("nobundle");
+        let log = root.join("log");
+        let mut command = recording_command(&log, vec![]);
+        assert!(
+            show_desktop_notification_with_helpers("t", None, None, None, &mut command).unwrap()
+        );
+        assert_eq!(
+            logged_programs(&log),
+            vec!["terminal-notifier|-title t -message ".to_owned()]
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

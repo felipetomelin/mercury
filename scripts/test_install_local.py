@@ -113,6 +113,22 @@ class LocalInstallTests(unittest.TestCase):
         self.assertNotIn("--release", json.loads(self.log.read_text()))
         self.assertEqual(self.binary.read_bytes(), (self.repo / "target/test-host/debug/mercury").read_bytes())
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS notifier bundle")
+    def test_macos_install_packages_signed_notifier_next_to_binary_and_uninstall_removes_it(self) -> None:
+        shutil.copyfile(INSTALLER.with_name("build-macos-notifier.sh"), self.script.with_name("build-macos-notifier.sh"))
+        shutil.copytree(INSTALLER.parent.parent / "assets" / "macos-notifier", self.repo / "assets" / "macos-notifier")
+        self.artifact()
+        self.run_installer("--profile", "dev", "--no-build")
+        app = self.binary.parent / "MercuryNotifier.app"
+        helper = app / "Contents/MacOS/MercuryNotifier"
+        self.assertTrue(helper.is_file() and os.access(helper, os.X_OK))
+        self.assertTrue((app / "Contents/Resources/MercuryNotifier.icns").is_file())
+        plist = subprocess.run(["/usr/bin/plutil", "-extract", "CFBundleIdentifier", "raw", str(app / "Contents/Info.plist")], capture_output=True, text=True, check=True)
+        self.assertEqual(plist.stdout.strip(), "dev.mercury.notifier")
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(app)], check=True)
+        self.run_installer("--uninstall")
+        self.assertFalse(app.exists())
+
     def test_no_build_does_not_invoke_cargo(self) -> None:
         self.install_dev()
         self.assertFalse(self.log.exists())
