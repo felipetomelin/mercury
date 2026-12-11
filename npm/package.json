@@ -1,0 +1,37 @@
+{
+  "name": "@felipetomelin/mercury",
+  "version": "0.9.3",
+  "description": "Terminal controller for AI coding agents (Claude Code + Codex CLI)",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/felipetomelin/mercury.git"
+  },
+  "homepage": "https://github.com/felipetomelin/mercury",
+  "bin": {
+    "mercury": "bin/mercury.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "optionalDependencies": {
+    "@felipetomelin/mercury-darwin-arm64": "0.9.3",
+    "@felipetomelin/mercury-darwin-x64": "0.9.3",
+    "@felipetomelin/mercury-linux-arm64": "0.9.3",
+    "@felipetomelin/mercury-linux-x64": "0.9.3",
+    "@felipetomelin/mercury-win32-x64": "0.9.3"
+  }
+}

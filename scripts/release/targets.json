@@ -1,0 +1,10 @@
+{
+  "_comment": "Default release matrix. The workflow uses the repository variable MERCURY_RELEASE_MATRIX (same JSON shape, the 'include' array) when set; otherwise this file. 'key' is the updater asset key (os-arch). Linux is glibc (built on ubuntu-22.04, glibc 2.35); a musl variant is an open decision, see docs/dev/release.md.",
+  "include": [
+    {"key": "macos-aarch64", "rust_target": "aarch64-apple-darwin", "runner": "macos-14", "zig_os": "macos", "zig_arch": "aarch64", "zig_ext": "tar.xz", "npm": "darwin-arm64", "ext": ""},
+    {"key": "macos-x86_64", "rust_target": "x86_64-apple-darwin", "runner": "macos-15-intel", "zig_os": "macos", "zig_arch": "x86_64", "zig_ext": "tar.xz", "npm": "darwin-x64", "ext": ""},
+    {"key": "linux-x86_64", "rust_target": "x86_64-unknown-linux-gnu", "runner": "ubuntu-22.04", "zig_os": "linux", "zig_arch": "x86_64", "zig_ext": "tar.xz", "npm": "linux-x64", "ext": ""},
+    {"key": "linux-aarch64", "rust_target": "aarch64-unknown-linux-gnu", "runner": "ubuntu-22.04-arm", "zig_os": "linux", "zig_arch": "aarch64", "zig_ext": "tar.xz", "npm": "linux-arm64", "ext": ""},
+    {"key": "windows-x86_64", "rust_target": "x86_64-pc-windows-msvc", "runner": "windows-2022", "zig_os": "windows", "zig_arch": "x86_64", "zig_ext": "zip", "npm": "win32-x64", "ext": ".exe"}
+  ]
+}
