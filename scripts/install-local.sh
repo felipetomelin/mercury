@@ -86,6 +86,9 @@ if [[ "$uninstall" == 1 ]]; then
     fi
     rm "$command_path"
     if exists "$binary"; then rm "$binary"; fi
+    if [[ -d "$install_dir/MercuryNotifier.app" && ! -L "$install_dir/MercuryNotifier.app" ]]; then
+        rm -rf "$install_dir/MercuryNotifier.app"
+    fi
     rmdir "$install_dir" 2>/dev/null || true
     printf 'Removed managed Mercury command. Configuration, state and notes were preserved.\n'
     exit 0
@@ -139,6 +142,15 @@ fi
 # Rename on the same filesystem keeps an existing running executable intact.
 mv -f "$staging/mercury" "$binary"
 new_link=0
+notifier_builder="$repo_root/scripts/build-macos-notifier.sh"
+if [[ "$(uname -s)" == Darwin && -f "$notifier_builder" ]]; then
+    # Notification icon emitter; Mercury falls back to terminal-notifier/osascript without it.
+    if bash "$notifier_builder" "$install_dir" >/dev/null 2>&1; then
+        printf 'Notifier: %s\n' "$install_dir/MercuryNotifier.app"
+    else
+        printf 'warning: could not build MercuryNotifier.app; notifications will use the generic icon\n' >&2
+    fi
+fi
 printf 'Installed %s (%s profile; %s data namespace)\n' "$version" "$profile" "$namespace"
 printf 'Command: %s\n' "$command_path"
 printf 'Config and data were not migrated. Start with: mercury\n'

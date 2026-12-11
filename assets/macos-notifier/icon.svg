@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+ <!-- Orbital M from assets/mercury/hero.svg (lines 16-24, mint gradient from line 6), scaled to an app-icon tile. -->
+ <defs>
+  <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#0c111b"/><stop offset="1" stop-color="#171e30"/></linearGradient>
+  <linearGradient id="mint"><stop stop-color="#a5f3d4"/><stop offset="1" stop-color="#7dd3fc"/></linearGradient>
+ </defs>
+ <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+ <g transform="translate(512 512) scale(2.05)" fill="none">
+  <ellipse rx="164" ry="91" stroke="#6083a8" stroke-width="2" transform="rotate(-32)"/>
+  <ellipse rx="164" ry="91" stroke="#465578" stroke-width="2" transform="rotate(42)"/>
+  <circle r="100" fill="#111c2c" stroke="#334762" stroke-width="2"/>
+  <path d="M-50 43v-85l50 49 50-49v85" stroke="url(#mint)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="-140" cy="68" r="10" fill="#a5f3d4"/>
+  <circle cx="131" cy="91" r="8" fill="#a5b4fc"/>
+  <circle cx="123" cy="-111" r="7" fill="#7dd3fc"/>
+ </g>
+</svg>
