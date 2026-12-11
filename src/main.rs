@@ -62,6 +62,8 @@ mod terminal_effects;
 mod terminal_modes;
 mod terminal_notify;
 mod terminal_theme;
+#[path = "voice/transcript_text.rs"]
+mod transcript_text;
 mod ui;
 mod update;
 mod workspace;
