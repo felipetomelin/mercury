@@ -245,6 +245,8 @@ pub enum Method {
     UsageReportStatusline(UsageReportStatuslineParams),
     #[serde(rename = "usage.refresh")]
     UsageRefresh(EmptyParams),
+    #[serde(rename = "usage.snapshot")]
+    UsageSnapshot(EmptyParams),
     #[serde(rename = "route.preview")]
     RoutePreview(RoutePreviewParams),
     #[serde(rename = "knowledge.request")]
