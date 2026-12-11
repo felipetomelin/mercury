@@ -5,7 +5,7 @@ use crate::api::schema::{
 
 fn parse(args: &[String]) -> Result<Method, &'static str> {
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["add", target, text] => Ok(Method::QueueEnqueue(QueueEnqueueParams { target: (*target).into(), text: (*text).into() })),
+        ["add", target, text] => Ok(Method::QueueEnqueue(QueueEnqueueParams { target: (*target).into(), text: (*text).into(), expected_terminal_id: None })),
         ["list"] => Ok(Method::QueueList(QueueListParams::default())),
         ["list", id] => Ok(Method::QueueList(QueueListParams { queue_id: Some((*id).into()) })),
         ["pause", id] => Ok(Method::QueuePause(QueueTarget { queue_id: (*id).into() })),

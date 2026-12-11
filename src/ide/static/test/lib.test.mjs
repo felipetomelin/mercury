@@ -18,6 +18,21 @@ import {
   groupByUrgency, buildSessions, composePrompt, fmtSize, makeMessageId, relativeInside,
 } from "../lib.js";
 
+import * as queueLib from '../lib.js';
+
+test('fila fixa pane e terminal exibidos e preserva texto exato', () => {
+  assert.equal(typeof queueLib.queueRequest, 'function');
+  assert.deepEqual(queueLib.queueRequest({id:'w1:p1', terminalId:'term-old'}, '  texto\nseguinte\t'),
+    {target:'w1:p1', expected_terminal_id:'term-old', text:'  texto\nseguinte\t'});
+});
+
+test('fila mostra os cinco estados e cancela somente queued', () => {
+  assert.equal(typeof queueLib.queueItemState, 'function');
+  const cases = {queued:'Na fila',sending:'Submetendo',sent:'Submetida à PTY',cancelled:'Cancelada',failed:'Falhou — sem reenvio automático'};
+  for (const [state,label] of Object.entries(cases)) assert.deepEqual(queueLib.queueItemState(state), {label,cancellable:state==='queued'});
+  assert.deepEqual(queueLib.queueItemState('unknown'),{label:'Estado desconhecido',cancellable:false});
+});
+
 const cfg = (extra) => ({ absolute: false, quote: false, prefix: "@", ...extra });
 const fmt = (path, root, config) => {
   const out = formatPastePath(path, root, cfg(config));

@@ -1,5 +1,5 @@
 import { STATES, buildSessions, groupByUrgency, formatPastePath, relativeInside,
-  normalizePastedPath, planAttachments, overflowMessage, composePrompt, fmtSize, makeMessageId } from './lib.js';
+  normalizePastedPath, planAttachments, overflowMessage, composePrompt, fmtSize, makeMessageId, queueRequest, queueItemState } from './lib.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -34,20 +34,19 @@ function el(tag, attrs = {}, ...children) {
   }
   return node;
 }
-const S = { sessions: [], selected: null, ui: 'loading', view: 'list', tab: 'info', drafts: new Map(), output: new Map(), sent: new Map(), settings: { absolute: false, quote: false, prefix: '@' }, sequence: 0, busy: false };
+const S = { sessions: [], selected: null, ui: 'loading', view: 'list', tab: 'info', drafts: new Map(), output: new Map(), sent: new Map(), settings: { absolute: false, quote: false, prefix: '@' }, sequence: 0, busy: false, queues: [], queueError: '', queueBusy: false };
+// Remove legacy persisted drafts; prompts now live only in page memory.
+try { for (const key of Object.keys(localStorage)) if (key.startsWith('mercury-draft:')) localStorage.removeItem(key); } catch (_) {}
 const current = () => S.sessions.find((s) => s.id === S.selected);
 function draft(id = S.selected) {
   if (!S.drafts.has(id)) {
-    let text = '';
-    try { text = localStorage.getItem('mercury-draft:' + id) || ''; } catch (_) {}
-    S.drafts.set(id, { text, files: [], paths: [], messageId: makeMessageId(Math.random) });
+    S.drafts.set(id, { text: '', files: [], paths: [], messageId: makeMessageId(Math.random) });
   }
   return S.drafts.get(id);
 }
 function save() {
   if (!current()) return;
   draft().text = $('#msg').value;
-  try { localStorage.setItem('mercury-draft:' + S.selected, draft().text); } catch (_) {}
 }
 function mark(key) {
   const st = STATES[key];
@@ -89,6 +88,7 @@ async function refresh() {
     const response = await api('/api/attention');
     S.sessions = buildSessions(result.snapshot, await response.json());
     S.ui = S.sessions.length ? 'normal' : 'empty';
+    await readQueues();
     if (!current()) S.selected = S.sessions.length ? groupByUrgency(S.sessions)[0].items[0].id : null;
     render();
     await readOutput();
@@ -206,6 +206,7 @@ function renderPanel() {
   $$('.tab').forEach((tab) => { const on = tab.dataset.tab === S.tab; tab.setAttribute('aria-selected', on); tab.tabIndex = on ? 0 : -1; });
   $('#tp').setAttribute('aria-labelledby', 'tab-' + S.tab);
   if (S.ui === 'token') { $('#tp').replaceChildren(el('h2', {}, 'Detalhes indisponíveis')); return; }
+  if (S.tab === 'queue') { renderQueue(); return; }
   if (S.tab === 'path') {
     const cfg = S.settings;
     const radio = (value, label) => el('label', { class: 'rd' }, el('input', { type: 'radio', name: 'mode', value, checked: cfg.absolute === (value === 'abs') }), ' ', label);
@@ -244,6 +245,7 @@ function updateSend() {
   const off = !current() || S.ui === 'token';
   $('#msg').disabled = off || S.busy;
   $('#send').setAttribute('aria-disabled', String(!!reason()));
+  $('#enqueue').setAttribute('aria-disabled', String(!!reason() || !current()?.terminalId || draft().files.length > 0 || draft().paths.length > 0));
   $('#attach').setAttribute('aria-disabled', String(S.ui !== 'normal' || S.busy));
   $('#copy').setAttribute('aria-disabled', String(off));
   if (!$('#why').dataset.hold) $('#why').textContent = reason();
@@ -324,7 +326,7 @@ function render() {
   $('#conn').hidden = S.ui !== 'connection';
   renderList(); renderChat();
   // Não destrua controles sob o foco durante o polling.
-  if (!$('#tp').contains(document.activeElement)) renderPanel();
+  if (S.tab === 'queue' || !$('#tp').contains(document.activeElement)) renderPanel();
   if (current() && $('#msg').dataset.for !== S.selected) { $('#msg').dataset.for = S.selected; $('#msg').value = draft().text; alert(''); }
   if (!current()) { $('#msg').dataset.for = ''; $('#msg').value = ''; }
   if (!$('#attWrap').contains(document.activeElement)) renderFiles();
@@ -347,6 +349,78 @@ async function send() {
     else alert('Falha ao enviar: ' + error.message + '. O rascunho continua aqui. Se a conexão caiu após o envio, confira a saída antes de tentar novamente.');
   } finally { S.busy = false; updateSend(); }
 }
+let queueReadSequence = 0;
+async function readQueues() {
+  const sequence = ++queueReadSequence;
+  try {
+    const result = await rpc('queue.list');
+    if (sequence !== queueReadSequence) return;
+    if (!Array.isArray(result.queues)) throw new Error('Resposta sem filas');
+    S.queues = result.queues; S.queueError = '';
+  } catch (error) {
+    if (sequence !== queueReadSequence) return;
+    S.queueError = 'Não foi possível atualizar a fila. Os dados podem estar velhos.';
+    if (error.status === 401) throw error;
+  }
+}
+function renderQueue() {
+  const focus = document.activeElement;
+  const focusedQueue = focus?.closest('[data-queue-id]')?.dataset.queueId;
+  const focusedAction = focus?.dataset.queueAction;
+  const focusedItem = focus?.dataset.queueItem;
+  const session = current();
+  const queues = S.queues.filter(q => q.pane_id === session?.id);
+  $('#tp').replaceChildren(el('h2', {}, 'Fila de mensagens'),
+    el('p', { class: 'fine' }, 'Só texto digitado. Enfileirar é separado de Enviar. Em memória: reiniciar o servidor descarta a fila. Submissão não significa conclusão do turno.'),
+    ...(S.queueError ? [el('p', { role: 'alert', class: 'need' }, S.queueError)] : []),
+    ...(!queues.length ? [el('p', { class: 'muted' }, 'Nenhuma mensagem enfileirada nesta sessão.')] : []),
+    ...queues.map(q => el('section', { class: 'queue', 'data-queue-id': q.id },
+      el('h3', {}, q.paused ? 'Fila pausada' : 'Fila ativa'),
+      el('p', { class: 'fine' }, 'Destino fixo: ', q.pane_id, ' / ', q.terminal_id,
+        q.terminal_id !== session?.terminalId ? ' (terminal anterior)' : ''),
+      el('button', { type: 'button', class: 'btn', disabled: S.queueBusy || !!S.queueError || S.ui !== 'normal',
+        'data-queue-action': q.paused ? 'resume' : 'pause', onclick: () => queueAction(q.paused ? 'resume' : 'pause', q.id) }, q.paused ? 'Retomar fila' : 'Pausar fila'),
+      el('ol', {}, q.items.map(item => el('li', {},
+        el('strong', {}, queueItemState(item.state).label),
+        el('p', { class: 'fine' }, item.id, ' · ', new Date(item.created_at_ms).toLocaleString()),
+        item.text && el('p', { class: 'queue-text' }, item.text),
+        queueItemState(item.state).cancellable && el('button', { type: 'button', class: 'btn', disabled: S.queueBusy || !!S.queueError || S.ui !== 'normal',
+          'data-queue-action': 'cancel', 'data-queue-item': item.id, onclick: () => queueAction('cancel', q.id, item.id) }, 'Cancelar mensagem')))))));
+  if (focusedQueue) [...$('#tp').querySelectorAll('[data-queue-action]')].find(b =>
+    b.closest('[data-queue-id]').dataset.queueId === focusedQueue && b.dataset.queueAction === focusedAction && b.dataset.queueItem === focusedItem)?.focus();
+}
+async function queueAction(action, queueId, itemId) {
+  if (S.queueBusy || S.ui !== 'normal' || S.queueError) return;
+  S.queueBusy = true; renderPanel();
+  try {
+    await rpc('queue.' + action, { queue_id: queueId, ...(itemId ? { item_id: itemId } : {}) });
+    await readQueues();
+  } catch (error) {
+    S.queueError = 'Falha ao alterar fila: ' + error.message + '. Confira o estado antes de tentar novamente.';
+    if (error.status === 401) S.ui = 'token';
+  } finally { S.queueBusy = false; renderPanel(); }
+}
+async function enqueue() {
+  const why = reason();
+  if (why) { flash(why); return; }
+  if (!current().terminalId || draft().files.length || draft().paths.length) {
+    flash('A fila aceita somente texto digitado, sem anexos ou caminhos adicionados.'); return;
+  }
+  const session = current(); const d = draft();
+  const params = queueRequest(session, $('#msg').value);
+  S.busy = true; updateSend();
+  try {
+    const result = await rpc('queue.enqueue', params);
+    if (!result.queues?.some(q => q.pane_id === params.target && q.terminal_id === params.expected_terminal_id)) throw new Error('Resposta sem confirmação do destino');
+    d.text = ''; d.messageId = makeMessageId(Math.random);
+    if (S.selected === session.id) { $('#msg').value = ''; alert(''); flash('Mensagem enfileirada. Consulte a aba Fila.'); }
+    await readQueues();
+    renderPanel();
+  } catch (error) {
+    if (error.status === 401) { S.ui = 'token'; setView('chat'); render(); }
+    else alert('Falha ao enfileirar: ' + error.message + '. O rascunho continua aqui. Confira a fila antes de tentar novamente; não há reenvio automático.');
+  } finally { S.busy = false; updateSend(); }
+}
 async function copy() {
   if (!current() || S.ui === 'token') return;
   const text = fullText();
@@ -360,7 +434,13 @@ $('#rows').onclick = (e) => { const row = e.target.closest('.row'); if (!row || 
 $('#rows').onkeydown = (e) => { if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return; const rows = $$('.row'); const i = rows.indexOf(document.activeElement); if (i < 0) return; e.preventDefault(); rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))].focus(); };
 $('.mnav').onclick = (e) => { const b = e.target.closest('button'); if (b) setView(b.dataset.view); };
 $('#tabs').onclick = (e) => { const tab = e.target.closest('.tab'); if (tab) { S.tab = tab.dataset.tab; renderPanel(); } };
-$('#tabs').onkeydown = (e) => { if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return; e.preventDefault(); S.tab = e.key === 'Home' ? 'info' : e.key === 'End' ? 'path' : S.tab === 'info' ? 'path' : 'info'; renderPanel(); $('#tab-' + S.tab).focus(); };
+$('#tabs').onkeydown = (e) => {
+  if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+  e.preventDefault();
+  const tabs = $$('#tabs .tab'); const index = tabs.findIndex(tab => tab.dataset.tab === S.tab);
+  const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  S.tab = tabs[next].dataset.tab; renderPanel(); tabs[next].focus();
+};
 $('#tp').onchange = (e) => { if (e.target.name === 'mode') S.settings.absolute = e.target.value === 'abs'; if (e.target.id === 'setQuote') S.settings.quote = e.target.checked; };
 $('#tp').oninput = (e) => { if (e.target.id !== 'setPrefix') return; if (/[\s\u0000-\u001f\u007f]/.test(e.target.value)) { $('#setNote').textContent = 'Prefixo: até 8 caracteres, sem espaço ou controle.'; return; } S.settings.prefix = e.target.value; $('#setNote').textContent = 'Salvo para este navegador nesta execução.'; };
 $('#retry').onclick = () => { $('#connNote').textContent = 'Tentando conectar…'; refresh(); };
@@ -368,6 +448,7 @@ $('#attach').onclick = () => { if ($('#attach').getAttribute('aria-disabled') !=
 $('#file').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
 $('#dictate').onclick = () => flash('Ditado indisponível na IDE: ditado disponível na TUI (prefix+shift+v) nesta versão.');
 $('#copy').onclick = copy;
+$('#enqueue').onclick = () => enqueue();
 $('#send').onclick = (e) => { e.preventDefault(); send(); };
 $('#composer').onsubmit = (e) => e.preventDefault();
 $('#msg').oninput = () => { save(); updateSend(); };
