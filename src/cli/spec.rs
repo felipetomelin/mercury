@@ -32,6 +32,7 @@ pub(super) fn command() -> Command {
         .subcommand(completion::command())
         .subcommand(update_command())
         .subcommand(status_command())
+        .subcommand(attention_command())
         .subcommand(
             Command::new("statusline")
                 .about("Claude Code usage statusline bridge")
@@ -132,6 +133,12 @@ fn update_command() -> Command {
     Command::new("update")
         .about("Download and install the latest version")
         .arg(flag("handoff").help("Try live handoff after installing"))
+}
+
+fn attention_command() -> Command {
+    Command::new("attention")
+        .about("Show agents that need you, are working, or finished unseen")
+        .arg(json_flag())
 }
 
 fn status_command() -> Command {
