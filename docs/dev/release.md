@@ -106,9 +106,17 @@ feed is a separate change.
   Public repo is required for free attestations.
 - `CHANGELOG.md` is optional input for release notes; with none, the tag
   message is used (an annotated tag is expected), falling back to "Mercury X".
-- Other `mercury.dev` references remaining after this change:
-  `src/detect/manifest_update.rs` `DEFAULT_CATALOG_URL`
-  (`https://mercury.dev/agent-detection/index.toml`, overridable by
-  `MERCURY_AGENT_DETECTION_MANIFEST_CATALOG_URL`). It is a **different feed**
-  (agent-detection catalog) with the same trust problem and is left untouched
-  pending a decision on where to host it.
+- The agent-detection catalog used to be fetched from
+  `https://mercury.dev/agent-detection/index.toml` (a domain the maintainer
+  does not own). It is now a release asset of the same feed
+  (`.../releases/latest/download/agent-detection-index.toml`, URL built from
+  `release_feed_base!`). `manifest.py catalog` writes flat
+  `agent-detection-*.toml` assets, each index entry carrying its `sha256`, and
+  `latest.json` pins the index hash under `agent_detection.sha256`. The client
+  verifies index and per-agent hashes before use; on network error, missing
+  pin or hash mismatch it keeps the bundled/previously committed manifests.
+  `MERCURY_AGENT_DETECTION_MANIFEST_CATALOG_URL` still overrides (unpinned, for
+  tests and local mirrors). The pin comes from the same host as the catalog,
+  so like the binary hash it guards corruption, not a compromised GitHub
+  account. Never published from here: the workflow only adds the assets to the
+  DRAFT release.

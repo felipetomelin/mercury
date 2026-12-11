@@ -54,6 +54,9 @@ cmp "$ROOT/LICENSE" "$WORK/x/mercury-$VERSION-$KEY/LICENSE"
 cmp "$ROOT/NOTICE" "$WORK/x/mercury-$VERSION-$KEY/NOTICE"
 echo "tarball ok"
 
+step "agent-detection catalog assets"
+python3 "$ROOT/scripts/release/manifest.py" catalog --dir "$DIST"
+
 step "SHA256SUMS"
 python3 "$ROOT/scripts/release/manifest.py" sums --dir "$DIST"
 (cd "$DIST" && shasum -a 256 -c SHA256SUMS)
