@@ -4,6 +4,6 @@ O Mercury é distribuído por binários pré-compilados (macOS arm64 e Intel, Li
 
 Compilar de fonte no usuário exigiria Zig 0.16 e Rust pinado, e por isso não é o caminho padrão. Publicar é irreversível para quem já instalou, então nenhum release sai antes de um ensaio em runner limpo.
 
-Em aberto: propriedade do domínio `mercury.dev` (decide o feed do updater), assinatura e notarização, glibc ou musl no Linux, Windows arm64, e onde fica o modelo de voz.
+Decidido: o feed do updater é o GitHub Releases do repositório `felipetomelin/mercury`; nenhum domínio de terceiros (`mercury.dev` não pertence ao mantenedor) entra no caminho de atualização. Um alias em `ftomelin.dev` (Cloudflare) é opcional e futuro. Em aberto: assinatura e notarização, glibc ou musl no Linux, Windows arm64, e onde fica o modelo de voz.
 
-O primeiro release Linux é glibc (Ubuntu 22.04 ou mais recente); musl fica para depois de testar o build do PTY e do Ghostty. O catálogo de detecção de agentes, hoje apontado para `mercury.dev`, passa a ser servido pelo GitHub Releases, como o feed do atualizador.
+O primeiro release Linux é glibc (Ubuntu 22.04 ou mais recente); musl fica para depois de testar o build do PTY e do Ghostty. O catálogo de detecção de agentes passa a ser servido pelo GitHub Releases, como o feed do atualizador.
