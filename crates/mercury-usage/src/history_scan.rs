@@ -215,10 +215,13 @@ mod tests {
         let old = (OffsetDateTime::now_utc() - time::Duration::days(40))
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap();
+        // A literal "/tmp/project" is not absolute on Windows, where scan() drops it.
+        let project_cwd = root.join("project-cwd");
+        let cwd_json = serde_json::to_string(project_cwd.to_str().unwrap()).unwrap();
         let session_id = "11111111-2222-3333-4444-555555555551";
         let claude_path = project.join(format!("{session_id}.jsonl"));
         let claude_line = |at: &str, request: &str| {
-            format!("{{\"type\":\"assistant\",\"cwd\":\"/tmp/project\",\"sessionId\":\"{session_id}\",\"timestamp\":\"{at}\",\"requestId\":\"{request}\",\"message\":{{\"id\":\"{request}\",\"model\":\"claude-sonnet\",\"usage\":{{\"input_tokens\":10,\"output_tokens\":2}}}}}}\n")
+            format!("{{\"type\":\"assistant\",\"cwd\":{cwd_json},\"sessionId\":\"{session_id}\",\"timestamp\":\"{at}\",\"requestId\":\"{request}\",\"message\":{{\"id\":\"{request}\",\"model\":\"claude-sonnet\",\"usage\":{{\"input_tokens\":10,\"output_tokens\":2}}}}}}\n")
         };
         fs::write(
             &claude_path,
@@ -230,7 +233,7 @@ mod tests {
         fs::write(subagents.join("child.jsonl"), claude_line(&now, "child")).unwrap();
         fs::write(project.join("invalid.jsonl"), "not json\n").unwrap();
         let codex_id = "11111111-2222-3333-4444-555555555552";
-        let rollout = format!("{{\"timestamp\":\"{now}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{codex_id}\",\"cwd\":\"/tmp/project\"}}}}\n{{\"timestamp\":\"{now}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":30,\"output_tokens\":3}}}}}}}}\n");
+        let rollout = format!("{{\"timestamp\":\"{now}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{codex_id}\",\"cwd\":{cwd_json}}}}}\n{{\"timestamp\":\"{now}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":30,\"output_tokens\":3}}}}}}}}\n");
         fs::write(day.join(format!("rollout-{codex_id}.jsonl")), rollout).unwrap();
 
         let mut sessions = scan(
@@ -242,7 +245,7 @@ mod tests {
         assert_eq!(sessions.len(), 2);
         assert_eq!(sessions[0].provider, Provider::Claude);
         assert_eq!(sessions[0].events.len(), 2);
-        assert_eq!(sessions[0].cwd.as_deref(), Some(Path::new("/tmp/project")));
+        assert_eq!(sessions[0].cwd.as_deref(), Some(project_cwd.as_path()));
         assert_eq!(sessions[1].provider, Provider::Codex);
         assert_eq!(sessions[1].events.len(), 1);
         assert_eq!(sessions[1].events[0].tokens.input, 30);
