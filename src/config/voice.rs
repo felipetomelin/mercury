@@ -35,12 +35,14 @@ impl Default for VoiceConfig {
 }
 
 impl VoiceConfig {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn resolved_model_path(&self) -> Option<PathBuf> {
         self.model_path
             .as_deref()
             .map(|path| resolve_config_relative_path(Path::new(path)))
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn resolved_whisper_cli_path(&self) -> Option<PathBuf> {
         self.whisper_cli_path
             .as_deref()
