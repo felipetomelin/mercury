@@ -2001,7 +2001,13 @@ mod tests {
         terminal.persisted_agent_session = Some(PersistedAgentSession {
             source: "mercury:pi".into(),
             agent: "pi".into(),
-            session_ref: AgentSessionRef::path("/tmp/session.jsonl").unwrap(),
+            session_ref: AgentSessionRef::path(
+                std::env::temp_dir()
+                    .join("session.jsonl")
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+            .unwrap(),
         });
         assert!(tracked_session_for(&terminal).is_none());
 

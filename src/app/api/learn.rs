@@ -151,6 +151,14 @@ mod tests {
     use crate::detect::{Agent, AgentState};
     use crate::workspace::Workspace;
 
+    /// Absolute on every host; a literal `/tmp/...` is not absolute on Windows.
+    fn tmp(name: &str) -> String {
+        std::env::temp_dir()
+            .join(name)
+            .to_string_lossy()
+            .into_owned()
+    }
+
     fn app_with_claude_session() -> (App, String) {
         let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
@@ -181,7 +189,7 @@ mod tests {
                 agent: "claude".into(),
                 seq: Some(1),
                 agent_session_id: Some("session-1".into()),
-                agent_session_path: Some("/tmp/session-1.jsonl".into()),
+                agent_session_path: Some(tmp("session-1.jsonl")),
                 session_start_source: Some("startup".into()),
                 resume_argv: None,
             },
@@ -198,7 +206,7 @@ mod tests {
         let params = LearnClaudeSessionEndParams {
             pane_id,
             session_id: "session-1".into(),
-            transcript_path: "/tmp/session-1.jsonl".into(),
+            transcript_path: tmp("session-1.jsonl"),
         };
         assert!(!app.learn_config.enabled);
         app.handle_learn_claude_turn_end("turn".into(), params.clone());
@@ -207,7 +215,7 @@ mod tests {
         assert!(!result.contains("error"), "{result}");
         assert_eq!(receiver.try_recv().unwrap().session_id, "session-1");
         let mut forged = params;
-        forged.transcript_path = "/tmp/forged.jsonl".into();
+        forged.transcript_path = tmp("forged.jsonl");
         assert!(app
             .handle_learn_claude_session_end("forged".into(), forged)
             .contains("stale_session"));
@@ -228,7 +236,7 @@ mod tests {
             LearnClaudeSessionEndParams {
                 pane_id,
                 session_id: "session-1".into(),
-                transcript_path: "/tmp/session-1.jsonl".into(),
+                transcript_path: tmp("session-1.jsonl"),
             },
         );
         assert!(result.contains("learn_excluded_origin"));
@@ -241,7 +249,7 @@ mod tests {
         let params = LearnClaudeSessionEndParams {
             pane_id,
             session_id: "session-1".into(),
-            transcript_path: "/tmp/session-1.jsonl".into(),
+            transcript_path: tmp("session-1.jsonl"),
         };
         assert!(app
             .handle_learn_claude_session_end("disabled".into(), params.clone())
@@ -251,7 +259,7 @@ mod tests {
             .handle_learn_claude_session_end("valid".into(), params.clone())
             .contains("learn_unavailable"));
         let mut forged_path = params.clone();
-        forged_path.transcript_path = "/tmp/other.jsonl".into();
+        forged_path.transcript_path = tmp("other.jsonl");
         assert!(app
             .handle_learn_claude_session_end("path".into(), forged_path)
             .contains("stale_session"));
@@ -268,7 +276,7 @@ mod tests {
         let params = LearnClaudeSessionEndParams {
             pane_id,
             session_id: "session-1".into(),
-            transcript_path: "/tmp/session-1.jsonl".into(),
+            transcript_path: tmp("session-1.jsonl"),
         };
         assert!(app
             .handle_learn_claude_turn_end("disabled".into(), params.clone())
@@ -278,7 +286,7 @@ mod tests {
             .handle_learn_claude_turn_end("current".into(), params.clone())
             .contains("learn_unavailable"));
         let mut forged = params.clone();
-        forged.transcript_path = "/tmp/forged.jsonl".into();
+        forged.transcript_path = tmp("forged.jsonl");
         assert!(app
             .handle_learn_claude_turn_end("forged".into(), forged)
             .contains("stale_session"));
@@ -320,27 +328,27 @@ mod tests {
         };
         app.handle_pane_report_agent_session(
             "first".into(),
-            report(10, "codex-session", "/tmp/codex-session.jsonl"),
+            report(10, "codex-session", &tmp("codex-session.jsonl")),
         );
         let accepted = app.learn_transcripts.get(&(pane, Provider::Codex)).unwrap();
         assert_eq!(accepted.session_id, "codex-session");
-        assert_eq!(accepted.path, Path::new("/tmp/codex-session.jsonl"));
+        assert_eq!(accepted.path, Path::new(&tmp("codex-session.jsonl")));
         app.learn_excluded_sessions
             .insert((pane, Provider::Codex), "codex-session".into());
         app.handle_pane_report_agent_session(
             "stale".into(),
-            report(9, "stale-session", "/tmp/stale.jsonl"),
+            report(9, "stale-session", &tmp("stale.jsonl")),
         );
         let accepted = app.learn_transcripts.get(&(pane, Provider::Codex)).unwrap();
         assert_eq!(accepted.session_id, "codex-session");
-        assert_eq!(accepted.path, Path::new("/tmp/codex-session.jsonl"));
+        assert_eq!(accepted.path, Path::new(&tmp("codex-session.jsonl")));
         assert_eq!(
             app.learn_excluded_sessions.get(&(pane, Provider::Codex)),
             Some(&"codex-session".to_string())
         );
         app.handle_pane_report_agent_session(
             "next".into(),
-            report(11, "next-session", "/tmp/next-session.jsonl"),
+            report(11, "next-session", &tmp("next-session.jsonl")),
         );
         assert!(!app
             .learn_excluded_sessions
@@ -349,7 +357,7 @@ mod tests {
             .insert((pane, Provider::Codex), "*".into());
         app.handle_pane_report_agent_session(
             "unknown-cron".into(),
-            report(12, "cron-session", "/tmp/cron-session.jsonl"),
+            report(12, "cron-session", &tmp("cron-session.jsonl")),
         );
         assert_eq!(
             app.learn_excluded_sessions.get(&(pane, Provider::Codex)),
@@ -357,7 +365,7 @@ mod tests {
         );
         app.handle_pane_report_agent_session(
             "after-cron".into(),
-            report(13, "user-session", "/tmp/user-session.jsonl"),
+            report(13, "user-session", &tmp("user-session.jsonl")),
         );
         assert!(!app
             .learn_excluded_sessions
@@ -384,7 +392,7 @@ mod tests {
                 agent: "codex".into(),
                 seq: Some(10),
                 agent_session_id: Some("codex-session".into()),
-                agent_session_path: Some("/tmp/codex-session.jsonl".into()),
+                agent_session_path: Some(tmp("codex-session.jsonl")),
                 session_start_source: Some("startup".into()),
                 resume_argv: None,
             },
