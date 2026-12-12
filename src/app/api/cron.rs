@@ -779,10 +779,13 @@ mod tests {
         let added = call(&mut app, Method::CronAdd(CronAddParams { definition }));
         let job_id = added["result"]["job"]["id"].as_str().unwrap().to_owned();
         let doctor = call(&mut app, Method::CronDoctor(EmptyParams::default()));
-        assert!(doctor["result"]["findings"][0]
-            .as_str()
+        assert!(doctor["result"]["findings"]
+            .as_array()
             .unwrap()
-            .contains("codex workdir is not a Git repository"));
+            .iter()
+            .any(|finding| finding
+                .as_str()
+                .is_some_and(|text| text.contains("codex workdir is not a Git repository"))));
         let _ = call(
             &mut app,
             Method::CronRun(CronJobTarget {

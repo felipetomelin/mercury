@@ -68,6 +68,7 @@ pub(crate) struct WhisperCli {
 
 impl WhisperCli {
     /// Fails with a user-facing message when the model or binary is missing.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn from_config(config: &VoiceConfig) -> Result<Self, String> {
         Self::from_config_in(
             config,

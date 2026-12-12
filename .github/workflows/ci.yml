@@ -64,9 +64,9 @@ jobs:
           curl --fail --location --retry 3 --output "$archive" \
             "https://ziglang.org/download/${ZIG_VERSION}/${ZIG_FOLDER}.${ZIG_EXT}"
           if command -v sha256sum >/dev/null 2>&1; then
-            actual="$(sha256sum "$archive" | cut -d' ' -f1)"
+            actual="$(sha256sum < "$archive" | cut -d' ' -f1)"
           else
-            actual="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
+            actual="$(shasum -a 256 < "$archive" | cut -d' ' -f1)"
           fi
           if [ "$actual" != "$ZIG_SHA256" ]; then
             echo "zig checksum mismatch: expected $ZIG_SHA256, got $actual" >&2
@@ -103,4 +103,4 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         shell: bash
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked -- --test-threads=1
