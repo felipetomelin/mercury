@@ -66,6 +66,7 @@ Hooks de pi são explicitamente sintéticos, sem executar provedor. Exercita:
   sem anexos/caminhos adicionados. A aba **Fila** lista destino pane/terminal,
   estados, pausa/retoma e cancelamento apenas de queued. Os cinco métodos queue
   necessários passam pela mesma autenticação/CSRF e limite HTTP ordinário.
+- Falha de acao de fila reabilita os controles no fim da acao (sem esperar o polling); texto hostil (`<img onerror>`, `<script>`, `<svg onload>`) em item da fila, nome da sessao e saida do agente permanece texto inerte: nenhum elemento injetado, `window.__xss` indefinido, sem erro de console e sem `innerHTML` no app.js.
 - Falha preserva o rascunho e pede conferência antes de nova tentativa manual.
   Fila e rascunhos ficam somente em memória; localStorage mantém apenas tema.
 - Não há UI de lançamento: perfis continuam no servidor/CLI, sem seletor fictício.
