@@ -35,6 +35,10 @@ const MAX_INITIAL_REQUEST_BYTES: usize = 1024 * 1024;
 /// `attachment.stage` carries up to 16 MiB of image as base64 (~21.4 MiB) in one
 /// request line. Only that method may exceed `MAX_INITIAL_REQUEST_BYTES`.
 const MAX_ATTACHMENT_REQUEST_BYTES: usize = 24 * 1024 * 1024;
+/// After an oversized line is refused, at most this many further bytes are read
+/// and discarded (streaming, never buffered) so the client can finish writing
+/// and read the error. Beyond it the connection is dropped.
+const MAX_OVERSIZED_DRAIN_BYTES: usize = 64 * 1024 * 1024;
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
 pub struct ServerHandle {
@@ -311,7 +315,31 @@ fn handle_connection_with_stop(
         debug!(err = %err, "api connection write timeout unavailable");
     }
 
-    let Some(line) = read_initial_request_line(&mut stream)? else {
+    let line = match read_initial_request_line(&mut stream) {
+        Ok(line) => line,
+        Err(err) if is_request_too_large(&err) => {
+            // Answer first, then discard the rest of the line in streaming
+            // with a cap, so a client mid-write still reads a stable error.
+            write_json_line_allow_disconnect(
+                &mut stream,
+                &ErrorResponse {
+                    id: String::new(),
+                    error: ErrorBody {
+                        code: "request_too_large".into(),
+                        message: "api request line is too large".into(),
+                    },
+                },
+            )?;
+            discard_rest_of_line(
+                &mut stream,
+                INITIAL_REQUEST_TIMEOUT,
+                MAX_OVERSIZED_DRAIN_BYTES,
+            );
+            return Ok(());
+        }
+        Err(err) => return Err(err),
+    };
+    let Some(line) = line else {
         return Ok(());
     };
 
@@ -806,10 +834,7 @@ fn read_initial_request_line_with_extended_limit(
                 }
                 if bytes.len() > max_bytes {
                     if extended_max_bytes <= max_bytes {
-                        break Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "api request line is too large",
-                        ));
+                        break Err(request_too_large());
                     }
                     break read_rest_of_large_line(stream, bytes, timeout, extended_max_bytes);
                 }
@@ -827,6 +852,55 @@ fn read_initial_request_line_with_extended_limit(
     };
     set_local_stream_polling(stream, false)?;
     result
+}
+
+#[derive(Debug)]
+struct RequestTooLarge;
+
+impl std::fmt::Display for RequestTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("api request line is too large")
+    }
+}
+
+impl std::error::Error for RequestTooLarge {}
+
+fn request_too_large() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, RequestTooLarge)
+}
+
+fn is_request_too_large(err: &io::Error) -> bool {
+    err.get_ref()
+        .is_some_and(|inner| inner.is::<RequestTooLarge>())
+}
+
+/// Reads and drops bytes up to the next newline, at most `max_bytes` and
+/// `idle_timeout` of silence. Best effort: any error just ends the drain.
+fn discard_rest_of_line(stream: &mut LocalStream, idle_timeout: Duration, max_bytes: usize) {
+    if set_local_stream_polling(stream, true).is_err() {
+        return;
+    }
+    let mut deadline = Instant::now() + idle_timeout;
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut discarded = 0usize;
+    while discarded < max_bytes {
+        match poll_local_stream_read_count(stream, &mut chunk) {
+            Ok(LocalStreamReadCount::Data(read)) => {
+                deadline = Instant::now() + idle_timeout;
+                if chunk[..read].contains(&b'\n') {
+                    return;
+                }
+                discarded += read;
+            }
+            Ok(LocalStreamReadCount::Pending) => {
+                if Instant::now() >= deadline {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            _ => return,
+        }
+    }
 }
 
 fn read_rest_of_large_line(
@@ -850,10 +924,7 @@ fn read_rest_of_large_line(
                 }
                 bytes.extend_from_slice(&chunk[..read]);
                 if bytes.len() > max_bytes {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "api request line is too large",
-                    ));
+                    return Err(request_too_large());
                 }
             }
             LocalStreamReadCount::Pending => {

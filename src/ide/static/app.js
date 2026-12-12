@@ -1,5 +1,5 @@
 import { STATES, buildSessions, groupByUrgency, formatPastePath, relativeInside,
-  normalizePastedPath, planAttachments, overflowMessage, composePrompt, fmtSize, makeMessageId, queueRequest, queueItemState } from './lib.js';
+  normalizePastedPath, planAttachments, overflowMessage, composePrompt, fmtSize, makeMessageId, queueRequest, queueItemState, queueControlsDisabled } from './lib.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -34,7 +34,7 @@ function el(tag, attrs = {}, ...children) {
   }
   return node;
 }
-const S = { sessions: [], selected: null, ui: 'loading', view: 'list', tab: 'info', drafts: new Map(), output: new Map(), sent: new Map(), settings: { absolute: false, quote: false, prefix: '@' }, sequence: 0, busy: false, queues: [], queueError: '', queueBusy: false };
+const S = { sessions: [], selected: null, ui: 'loading', view: 'list', tab: 'info', drafts: new Map(), output: new Map(), sent: new Map(), settings: { absolute: false, quote: false, prefix: '@' }, sequence: 0, busy: false, queues: [], queueError: '', queueActionError: '', queueBusy: false };
 // Remove legacy persisted drafts; prompts now live only in page memory.
 try { for (const key of Object.keys(localStorage)) if (key.startsWith('mercury-draft:')) localStorage.removeItem(key); } catch (_) {}
 const current = () => S.sessions.find((s) => s.id === S.selected);
@@ -372,32 +372,32 @@ function renderQueue() {
   const queues = S.queues.filter(q => q.pane_id === session?.id);
   $('#tp').replaceChildren(el('h2', {}, 'Fila de mensagens'),
     el('p', { class: 'fine' }, 'Só texto digitado. Enfileirar é separado de Enviar. Em memória: reiniciar o servidor descarta a fila. Submissão não significa conclusão do turno.'),
-    ...(S.queueError ? [el('p', { role: 'alert', class: 'need' }, S.queueError)] : []),
+    ...[S.queueError, S.queueActionError].filter(Boolean).map(text => el('p', { role: 'alert', class: 'need' }, text)),
     ...(!queues.length ? [el('p', { class: 'muted' }, 'Nenhuma mensagem enfileirada nesta sessão.')] : []),
     ...queues.map(q => el('section', { class: 'queue', 'data-queue-id': q.id },
       el('h3', {}, q.paused ? 'Fila pausada' : 'Fila ativa'),
       el('p', { class: 'fine' }, 'Destino fixo: ', q.pane_id, ' / ', q.terminal_id,
         q.terminal_id !== session?.terminalId ? ' (terminal anterior)' : ''),
-      el('button', { type: 'button', class: 'btn', disabled: S.queueBusy || !!S.queueError || S.ui !== 'normal',
+      el('button', { type: 'button', class: 'btn', disabled: queueControlsDisabled({ queueBusy: S.queueBusy, queueReadError: S.queueError, ui: S.ui }),
         'data-queue-action': q.paused ? 'resume' : 'pause', onclick: () => queueAction(q.paused ? 'resume' : 'pause', q.id) }, q.paused ? 'Retomar fila' : 'Pausar fila'),
       el('ol', {}, q.items.map(item => el('li', {},
         el('strong', {}, queueItemState(item.state).label),
         el('p', { class: 'fine' }, item.id, ' · ', new Date(item.created_at_ms).toLocaleString()),
         item.text && el('p', { class: 'queue-text' }, item.text),
-        queueItemState(item.state).cancellable && el('button', { type: 'button', class: 'btn', disabled: S.queueBusy || !!S.queueError || S.ui !== 'normal',
+        queueItemState(item.state).cancellable && el('button', { type: 'button', class: 'btn', disabled: queueControlsDisabled({ queueBusy: S.queueBusy, queueReadError: S.queueError, ui: S.ui }),
           'data-queue-action': 'cancel', 'data-queue-item': item.id, onclick: () => queueAction('cancel', q.id, item.id) }, 'Cancelar mensagem')))))));
   if (focusedQueue) [...$('#tp').querySelectorAll('[data-queue-action]')].find(b =>
     b.closest('[data-queue-id]').dataset.queueId === focusedQueue && b.dataset.queueAction === focusedAction && b.dataset.queueItem === focusedItem)?.focus();
 }
 async function queueAction(action, queueId, itemId) {
-  if (S.queueBusy || S.ui !== 'normal' || S.queueError) return;
-  S.queueBusy = true; renderPanel();
+  if (queueControlsDisabled({ queueBusy: S.queueBusy, queueReadError: S.queueError, ui: S.ui })) return;
+  S.queueBusy = true; S.queueActionError = ''; renderPanel();
   try {
     await rpc('queue.' + action, { queue_id: queueId, ...(itemId ? { item_id: itemId } : {}) });
     await readQueues();
   } catch (error) {
-    S.queueError = 'Falha ao alterar fila: ' + error.message + '. Confira o estado antes de tentar novamente.';
-    if (error.status === 401) S.ui = 'token';
+    S.queueActionError = 'Falha ao alterar fila: ' + error.message + '. Confira o estado antes de tentar novamente.';
+    if (error.status === 401) { S.ui = 'token'; setView('chat'); render(); }
   } finally { S.queueBusy = false; renderPanel(); }
 }
 async function enqueue() {
