@@ -111,12 +111,28 @@ async fn queue_api_dispatches_only_idle_ready_through_agent_prompt() {
         input.recv().await.unwrap(),
         bytes::Bytes::from_static(b"\r")
     );
-    app.dispatch_message_queues(Instant::now());
-    let listed = api(
-        &mut app,
-        Method::QueueList(QueueListParams { queue_id: Some(id) }),
-    );
-    assert_eq!(listed["result"]["queues"][0]["items"][0]["state"], "sent");
+    // The write confirmation arrives on a channel after the terminal task has
+    // consumed the input, so on a slow runner it can trail the last read by a
+    // moment. Wait for the transition with a bound instead of sampling once.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let state = loop {
+        app.dispatch_message_queues(Instant::now());
+        let listed = api(
+            &mut app,
+            Method::QueueList(QueueListParams {
+                queue_id: Some(id.clone()),
+            }),
+        );
+        let state = listed["result"]["queues"][0]["items"][0]["state"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        if state != "sending" || Instant::now() >= deadline {
+            break state;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(state, "sent");
 }
 
 #[tokio::test]
