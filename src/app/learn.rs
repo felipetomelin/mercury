@@ -959,7 +959,8 @@ mod tests {
 
     #[test]
     fn typed_trigger_keys_require_stable_identity_and_exact_turn_count() {
-        let transcript = Path::new("/tmp/session-1.jsonl");
+        let transcript_buf = std::env::temp_dir().join("session-1.jsonl");
+        let transcript = transcript_buf.as_path();
         let end = ReviewTrigger::session_end(Provider::Claude, "session-1", transcript).unwrap();
         assert_eq!(end.key(), "claude:session-1:end");
         assert_eq!(end.session().unwrap().transcript_path, transcript);
@@ -973,7 +974,7 @@ mod tests {
         assert!(ReviewTrigger::session_end(
             Provider::Claude,
             "session-1",
-            Path::new("/tmp/../session-1.jsonl")
+            &std::env::temp_dir().join("..").join("session-1.jsonl")
         )
         .is_none());
         assert!(
