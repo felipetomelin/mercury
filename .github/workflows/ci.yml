@@ -25,6 +25,9 @@ env:
 jobs:
   check:
     name: check (${{ matrix.os }})
+    # Windows nativo ainda nao e suportado (decisao de produto em aberto, ver
+    # docs/dev/cross-platform-status.md): roda como informativo, sem bloquear.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
