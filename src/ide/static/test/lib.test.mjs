@@ -179,3 +179,12 @@ test("fmtSize e makeMessageId", () => {
   const id = makeMessageId(() => 0.5);
   assert.match(id, /^[A-Za-z0-9_]{1,64}$/);
 });
+
+test('controles da fila reabilitam apos falha de acao e travam so por ocupado, UI ou leitura velha', () => {
+  assert.equal(typeof queueLib.queueControlsDisabled, 'function');
+  assert.equal(queueLib.queueControlsDisabled({ queueBusy: true, queueReadError: '', ui: 'normal' }), true);
+  assert.equal(queueLib.queueControlsDisabled({ queueBusy: false, queueReadError: 'velho', ui: 'normal' }), true);
+  assert.equal(queueLib.queueControlsDisabled({ queueBusy: false, queueReadError: '', ui: 'token' }), true);
+  // Uma falha de acao vive em outro campo e nao trava os botoes ao terminar.
+  assert.equal(queueLib.queueControlsDisabled({ queueBusy: false, queueReadError: '', queueActionError: 'falhou', ui: 'normal' }), false);
+});

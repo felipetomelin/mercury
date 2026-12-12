@@ -203,6 +203,41 @@ try {
  assert.equal(prompts.length,2);
  assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
  console.log('queue explicit enqueue, pinned terminal, list, pause/resume, queued-only cancel, failed draft retention, memory-only and responsive controls: PASS');
+ // A failed queue action must re-enable the controls at once, not at the next poll.
+ await evaluate(`document.querySelector('.mnav [data-view="detail"]').click();document.querySelector('#tab-queue').click()`);
+ await until(()=>evaluate(`!!document.querySelector('[data-queue-action="pause"]') && !document.querySelector('[data-queue-action="pause"]').disabled`));
+ await evaluate(`(() => {const original=window.fetch;window.failNextQueueAction=true;window.fetch=async(...args)=>{if(window.failNextQueueAction && args[1]?.body && /"queue\\.(pause|resume|cancel)"/.test(args[1].body)){window.failNextQueueAction=false;throw new Error('induced queue failure');}return original(...args);};})()`);
+ await evaluate(`document.querySelector('[data-queue-action="pause"]').click()`);
+ await until(()=>evaluate(`document.querySelector('#tp').textContent.includes('Falha ao alterar fila')`));
+ assert.equal(await evaluate(`[...document.querySelectorAll('[data-queue-action]')].every(b=>!b.disabled)`),true);
+ assert.equal((await socketCall('queue.list',{queue_id:queue.id})).result.queues[0].paused,false);
+ await evaluate(`document.querySelector('[data-queue-action="pause"]').click()`);
+ await until(async()=>(await socketCall('queue.list',{queue_id:queue.id})).result.queues[0].paused);
+ await evaluate(`document.querySelector('[data-queue-action="resume"]') && document.querySelector('[data-queue-action="resume"]').click()`);
+ await until(async()=>!(await socketCall('queue.list',{queue_id:queue.id})).result.queues[0].paused);
+ console.log('failed queue action re-enables controls before the next poll and a retry works: PASS');
+ // Hostile text in queue item, agent name and agent output must stay inert text.
+ const hostile='<img src=x onerror="window.__xss=1"><script>window.__xss=1</script><svg onload="window.__xss=1"></svg>';
+ const appJs=await (await fetch(origin+'/app.js',{headers:{Cookie:cookie}})).text();
+ assert.doesNotMatch(appJs,/\.innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
+ assert.ok((await socketCall('queue.enqueue',{target:queuePane,expected_terminal_id:queue.terminal_id,text:'queue '+hostile})).result);
+ // The session name shown in the list comes from the workspace label (free text).
+ const workspaceId=(await socketCall('session.snapshot')).result.snapshot.workspaces.find(w=>w.label==='smoke-working').workspace_id;
+ const renamed=await socketCall('workspace.rename',{workspace_id:workspaceId,label:'name '+hostile});
+ assert.ok(renamed.result,JSON.stringify(renamed));
+ const printed=Buffer.from(hostile).toString('base64');
+ assert.ok((await socketCall('pane.send_text',{pane_id:queuePane,text:`printf %s ${printed} | base64 -D; echo\n`})).result);
+ const scriptsBefore=await evaluate(`document.querySelectorAll("script").length`);
+ await evaluate(`document.querySelector('.mnav [data-view="chat"]').click()`);
+ await until(()=>evaluate(`document.querySelector('#feed .out')?.textContent.includes('<img src=x')`)).catch(async e=>{throw Error('output wait: '+JSON.stringify(await evaluate(`document.querySelector('#feed').innerText`)))});
+ await until(()=>evaluate(`document.body.textContent.includes('name <img src=x')`)).catch(async e=>{throw Error('name wait: '+JSON.stringify(await evaluate(`document.querySelector('#ch').innerText+document.querySelector('#rows').innerText`)))});
+ await evaluate(`document.querySelector('.mnav [data-view="detail"]').click();document.querySelector('#tab-queue').click()`);
+ await until(()=>evaluate(`[...document.querySelectorAll('.queue-text')].some(e=>e.textContent==='queue ${hostile.replace(/'/g,"\\'")}')`));
+ await new Promise(r=>setTimeout(r,3500));
+ const inert=await evaluate(`({xss:window.__xss===undefined,injected:document.querySelectorAll('img[src="x"],svg[onload],[onerror],[onload]').length,scripts:document.querySelectorAll('script').length})`);
+ assert.deepEqual(inert,{xss:true,injected:0,scripts:scriptsBefore});
+ assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
+ console.log('hostile HTML/script in queue text, agent name and agent output stays inert text: PASS');
  await cmd('Page.navigate',{url:'about:blank'});
  await cmd('Network.clearBrowserCookies');
  await cmd('Page.navigate',{url:new URL(url).origin+'/?t=invalid'});

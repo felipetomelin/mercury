@@ -197,6 +197,12 @@ export function queueItemState(state) {
   return { label: Object.hasOwn(labels, state) ? labels[state] : 'Estado desconhecido', cancellable: state === 'queued' };
 }
 
+// Buttons lock only while an action runs, the UI is not normal, or the last
+// list read failed. A failed action must not keep them locked until polling.
+export function queueControlsDisabled(state) {
+  return !!state.queueBusy || !!state.queueReadError || state.ui !== 'normal';
+}
+
 // Fix the displayed destination before starting an asynchronous enqueue.
 export function queueRequest(session, text) {
   return { target: session.id, expected_terminal_id: session.terminalId, text };
