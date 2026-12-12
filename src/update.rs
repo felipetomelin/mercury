@@ -533,6 +533,9 @@ fn release_info_from_preview_manifest(
         })
         .ok_or_else(|| format!("no binary for {asset_key} in preview manifest"))?;
     let download_url = asset.url.clone();
+    let sha256 = asset.sha256.clone().ok_or_else(|| {
+        format!("preview manifest asset {asset_key} is missing a SHA-256 checksum")
+    })?;
 
     Ok(Some(ReleaseInfo {
         identity: preview_display_version(&manifest.base_version, build_id),
@@ -545,7 +548,7 @@ fn release_info_from_preview_manifest(
         #[cfg(not(windows))]
         target_endpoint_generation: manifest.endpoint_generation,
         download_url,
-        sha256: asset.sha256.clone(),
+        sha256: Some(sha256),
         #[cfg(windows)]
         package_format: asset.package_format()?,
         notes_body,
@@ -639,6 +642,11 @@ impl Drop for DownloadedUpdate {
 /// Download a release to a prepared executable temp file without touching the running server.
 #[cfg(not(windows))]
 fn download_update(release: &ReleaseInfo) -> Result<DownloadedUpdate, String> {
+    // The checksum is mandatory: refuse before touching the network or disk.
+    let expected_sha256 = release
+        .sha256
+        .as_deref()
+        .ok_or("update release is missing a SHA-256 checksum")?;
     let current_exe = env::current_exe().map_err(|e| format!("can't find current binary: {e}"))?;
 
     let parent = current_exe.parent().ok_or("can't find binary directory")?;
@@ -671,15 +679,13 @@ fn download_update(release: &ReleaseInfo) -> Result<DownloadedUpdate, String> {
         return Err("download failed".into());
     }
 
-    if let Some(expected) = &release.sha256 {
-        if let Err(e) = crate::checksum::verify_sha256(&tmp_path, expected) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!(
-                "downloaded update checksum verification failed: {e}"
-            ));
-        }
-        tracing::info!(sha256 = %expected, "downloaded update checksum verified");
+    if let Err(e) = crate::checksum::verify_sha256(&tmp_path, expected_sha256) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!(
+            "downloaded update checksum verification failed: {e}"
+        ));
     }
+    tracing::info!(sha256 = %expected_sha256, "downloaded update checksum verified");
 
     // Make executable
     #[cfg(unix)]
@@ -3971,6 +3977,60 @@ mod tests {
             &installed_base,
             false
         ));
+    }
+
+    #[test]
+    fn preview_update_requires_asset_checksum() {
+        let (os, arch) = platform_target();
+        let asset_key = format!("{os}-{arch}");
+        let json = format!(
+            r####"{{
+                "channel": "preview",
+                "base_version": "9.9.9",
+                "build_id": "2026-06-02-abcdef123456",
+                "commit": "abcdef1234567890",
+                "built_at": "2026-06-02T03:00:00Z",
+                "protocol": 77,
+                "notes": "### Fixed\n- One",
+                "assets": {{
+                    "{asset_key}": {{ "url": "https://example.com/mercury" }}
+                }}
+            }}"####
+        );
+        let manifest: PreviewManifest = serde_json::from_str(&json).unwrap();
+
+        assert!(release_info_from_preview_manifest(&manifest)
+            .unwrap_err()
+            .contains("missing a SHA-256 checksum"));
+    }
+
+    #[test]
+    fn download_refuses_release_without_checksum() {
+        let release = ReleaseInfo {
+            version: Version::parse("99.99.99").unwrap(),
+            identity: "99.99.99".to_string(),
+            channel: UpdateChannel::Stable,
+            build_id: None,
+            commit: None,
+            #[cfg(not(windows))]
+            target_protocol: None,
+            #[cfg(not(windows))]
+            target_endpoint_generation: None,
+            download_url: "https://example.invalid/mercury".to_string(),
+            sha256: None,
+            #[cfg(windows)]
+            package_format: "exe".to_string(),
+            notes_body: "notes".to_string(),
+        };
+
+        // Must fail before any network access or file write.
+        #[cfg(not(windows))]
+        assert!(download_update(&release)
+            .err()
+            .expect("download must be refused")
+            .contains("missing a SHA-256 checksum"));
+        #[cfg(windows)]
+        let _ = release;
     }
 
     #[test]
