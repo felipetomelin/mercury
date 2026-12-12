@@ -7,17 +7,29 @@ use super::{
 use crate::api::schema::{EventData, EventEnvelope, EventKind};
 use crate::{config::NewTerminalCwdConfig, workspace::Workspace};
 
+/// `HOME` is not set on native Windows; `USERPROFILE` is its equivalent.
+fn home_from_env(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(env)
+        .find(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn home_dir() -> Option<PathBuf> {
+    home_from_env(|name| std::env::var_os(name))
+}
+
 pub(crate) fn resolve_new_terminal_cwd(
     policy: &NewTerminalCwdConfig,
     follow_cwd: Option<PathBuf>,
 ) -> PathBuf {
     match policy {
         NewTerminalCwdConfig::Follow => follow_cwd
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .or_else(home_dir)
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| PathBuf::from("/")),
-        NewTerminalCwdConfig::Home => std::env::var_os("HOME")
-            .map(PathBuf::from)
+        NewTerminalCwdConfig::Home => home_dir()
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| PathBuf::from("/")),
         NewTerminalCwdConfig::Current => {
@@ -427,4 +439,37 @@ fn terminal_agent_session_info(
             kind: session.session_ref.kind,
             value: session.session_ref.value.clone(),
         })
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::home_from_env;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    #[test]
+    fn home_falls_back_to_userprofile_when_home_is_missing_or_empty() {
+        assert_eq!(
+            home_from_env(env(&[("HOME", "h"), ("USERPROFILE", "u")])),
+            Some(PathBuf::from("h"))
+        );
+        assert_eq!(
+            home_from_env(env(&[("USERPROFILE", "u")])),
+            Some(PathBuf::from("u"))
+        );
+        assert_eq!(
+            home_from_env(env(&[("HOME", ""), ("USERPROFILE", "u")])),
+            Some(PathBuf::from("u"))
+        );
+        assert_eq!(home_from_env(env(&[])), None);
+    }
 }
