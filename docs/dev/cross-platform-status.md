@@ -141,3 +141,19 @@ code paths; `clippy` on the Linux and Windows `cfg` branches, never compiled her
    Recommendation: add them only as a weekly scheduled run.
 4. Whether to extend `memory.yml` and `session-restore.yml` to Windows. They
    currently skip it; `ci.yml` now overlaps with them on tests.
+
+
+## Windows no CI (medido no GitHub Actions)
+
+Primeira execucao real em windows-latest, com Zig 0.16.0 verificado por checksum:
+
+- `mercury-learn` compila apos escopar `dead_code` fora de Unix.
+- `ghostty-vt` **nao compila**: o Zig 0.16.0 falha ao compilar o `simdutf`
+  vendido para `x86_64-windows-msvc` (5 erros de indice fora do array em
+  `simdutf.cpp`, dentro do codigo de terceiros em `vendor/libghostty-vt`).
+  Nao e um defeito do Mercury nem do workflow.
+
+Consequencia: o terminal embutido nao tem build para Windows hoje. O job fica
+informativo (`continue-on-error`) ate a decisao de produto sobre o Windows
+nativo. Opcoes: atualizar o libghostty-vt vendido, tentar o alvo `windows-gnu`,
+ou retirar a linha Windows do release (recomendado por ora).
