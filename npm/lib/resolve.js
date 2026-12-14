@@ -3,7 +3,7 @@
 // dependency (same pattern as esbuild/biome). No postinstall, no downloads.
 const path = require('node:path');
 
-const SCOPE = '@felipetomelin';
+const SCOPE = '@ftomelin';
 // node `${process.platform}-${process.arch}` -> package suffix
 const SUPPORTED = new Set([
   'darwin-arm64',
@@ -45,7 +45,7 @@ function resolveBinary({
     throw new Error(
       `The platform package ${name} is not installed. ` +
         'Reinstall without --omit=optional / --no-optional, e.g. ' +
-        '`npm install -g @felipetomelin/mercury`.',
+        '`npm install -g @ftomelin/mercury`.',
       { cause: error },
     );
   }

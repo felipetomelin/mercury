@@ -162,7 +162,7 @@ ou retirar a linha Windows do release (recomendado por ora).
 
 A opcao C foi aceita: `x86_64-pc-windows-msvc` saiu de
 `scripts/release/targets.json`, de `distribution/latest.json`, do pacote npm
-(`@felipetomelin/mercury-win32-x64`) e do `release.yml`. O codigo Windows do
+(`@ftomelin/mercury-win32-x64`) e do `release.yml`. O codigo Windows do
 app, `distribution/install.ps1` e `scripts/package_windows_conpty.py` ficam.
 O job Windows do `ci.yml` continua informativo. Condicao para reabrir: libghostty-vt
 vendido atualizado e compilando no Windows, ou alvo `windows-gnu` funcionando.

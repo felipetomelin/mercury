@@ -12,8 +12,8 @@ Scratch dirs and `target/` were deleted at the end.
 | Releases and tags in that repo | None yet (`[]`), so `releases/latest/download/...` returns 404 until the first release | `/releases`, `/tags` |
 | Tap `felipetomelin/homebrew-mercury` | Does not exist (404) | `api.github.com/repos/felipetomelin/homebrew-mercury` |
 | npm `mercury` | Taken by another maintainer (14.2.0), as ADR 0004 says | `npm view mercury` |
-| npm `@felipetomelin/mercury` and the 4 `-darwin-arm64/-darwin-x64/-linux-arm64/-linux-x64` platform packages | All free (E404). `-win32-x64` is no longer planned | `npm view <name>` |
-| npm org/scope `@felipetomelin` | Not confirmed. Registry returns 404 for the org and the website blocks anonymous requests (403). Free names do not prove the scope exists or is owned | curl |
+| npm `@ftomelin/mercury` and the 4 `-darwin-arm64/-darwin-x64/-linux-arm64/-linux-x64` platform packages | All free (E404). `-win32-x64` is no longer planned | `npm view <name>` |
+| npm org/scope `@ftomelin` | Not confirmed. Registry returns 404 for the org and the website blocks anonymous requests (403). Free names do not prove the scope exists or is owned | curl |
 | Homebrew core `mercury` | Taken (Mercury language, 22.01.9), so the tap-qualified name is required | `brew info mercury` |
 | Domain | Code points only to GitHub Releases. `mercury.dev` appears only in comments, docs and negative asserts in tests. `mercury.ftomelin.dev` is documented as a future optional alias, no DNS created | `grep -rIn mercury.dev` |
 
@@ -74,7 +74,7 @@ the feed is enabled.
 1. Create the public repo `felipetomelin/homebrew-mercury` with `Formula/mercury.rb`
    (copied from the `mercury.rb` asset of the published draft release).
 2. Create the npm organization `felipetomelin` (or confirm the user scope owns
-   `@felipetomelin`), enable 2FA, and decide how to publish (token with
+   `@ftomelin`), enable 2FA, and decide how to publish (token with
    publish rights for the 5 packages, or trusted publishing).
 3. After step 1, run `brew audit --strict --formula felipetomelin/mercury/mercury`
    and `brew test` against the real tap, on macOS arm64 and Intel.
