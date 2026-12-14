@@ -32,7 +32,7 @@ So the Linux and Windows verdicts below come from reading the code, not from a c
 ## Release targets vs. CI
 
 `scripts/release/targets.json` builds five targets on native runners
-(macos-14, macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm, windows-2022).
+(macos-latest, macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm, windows-2022).
 New `.github/workflows/ci.yml` covers ubuntu-latest (x86_64), macos-latest
 (arm64) and windows-latest (x86_64 msvc). Gaps: macOS Intel and Linux aarch64
 are release-only, so a break there is first seen at tag time.
