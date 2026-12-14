@@ -10,7 +10,12 @@ node --test src/ide/static/test/lib.test.mjs
 
 Cobre caminhos relativos/absolutos, prefixo/aspas/escapes Unix, caracteres de
 controle, composição, agrupamento de atenção, limites de 16 MiB e 20 anexos.
-Compila app.js e lib.js como ESM para detectar erros de sintaxe do navegador.
+Compila app.js, lib.js e i18n.js como ESM para detectar erros de sintaxe do navegador.
+
+`i18n.test.mjs` cobre as tabelas `en` e `pt-BR`: mesmas chaves, sem valores vazios,
+mesmos placeholders, resolucao salvo > `?lang=` > ingles (invalido cai em ingles,
+`navigator.language` nao e usado) e rotulos de urgencia (`needs_you`,
+`finished_unseen`, `working`) que mudam com o idioma.
 
 ## Chrome real com servidor real (macOS)
 
@@ -48,6 +53,12 @@ Hooks de pi são explicitamente sintéticos, sem executar provedor. Exercita:
 - Estados de atenção vêm do servidor. Abrir sessão/detalhe reconhece somente a
   completion_seq exibida; o CLI vê o reconhecimento, e reconhecer uma conclusão
   antiga não apaga uma nova.
+- Idioma: padrao ingles, clique em PT-BR troca em tempo real (rotulos `Precisa de
+  você`, `Fila`, `Enviar`, `lang` do html), volta para EN, escolha persiste apos
+  reload (so o codigo em `mercury-lang`), escolha salva vence `?lang=`, `?lang=fr`
+  e ignorado, foco por Tab visivel, alvos >=44 px, overflow 0 em 1440/390 nos dois
+  idiomas. Use caminhos reais (sem symlink) em `MERCURY_SMOKE_TMP`, ex. `/private/tmp`
+  no macOS.
 - Overflow horizontal zero e botões visíveis >=44 px em list/chat/detail nas
   larguras 1440/390. Exceções de runtime e respostas HTTP iniciais são coletadas.
 - Clipboard real, Enter sem envio, botão/Ctrl+Enter explícitos recusados pelo
@@ -68,7 +79,7 @@ Hooks de pi são explicitamente sintéticos, sem executar provedor. Exercita:
   necessários passam pela mesma autenticação/CSRF e limite HTTP ordinário.
 - Falha de acao de fila reabilita os controles no fim da acao (sem esperar o polling); texto hostil (`<img onerror>`, `<script>`, `<svg onload>`) em item da fila, nome da sessao e saida do agente permanece texto inerte: nenhum elemento injetado, `window.__xss` indefinido, sem erro de console e sem `innerHTML` no app.js.
 - Falha preserva o rascunho e pede conferência antes de nova tentativa manual.
-  Fila e rascunhos ficam somente em memória; localStorage mantém apenas tema.
+  Fila e rascunhos ficam somente em memória; localStorage mantém apenas tema e idioma (`mercury-lang`, só o código).
 - Não há UI de lançamento: perfis continuam no servidor/CLI, sem seletor fictício.
   Perfis não concedem permissões nem modificam agentes em execução. Aprovações
   continuam no terminal, sem teclas cruas.

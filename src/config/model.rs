@@ -972,6 +972,8 @@ impl<'de> Deserialize<'de> for PaneBordersConfig {
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
+    /// Interface language for TUI and CLI texts: "en" or "pt-BR". Default: "en".
+    pub language: crate::i18n::Language,
     pub sidebar_width: u16,
     /// Minimum sidebar width (columns) when expanded. Default: 18.
     pub sidebar_min_width: u16,
@@ -1234,6 +1236,7 @@ impl Default for WorktreesConfig {
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
+            language: crate::i18n::Language::En,
             sidebar_width: 26,
             sidebar_min_width: 18,
             sidebar_max_width: 36,
@@ -1557,6 +1560,35 @@ status_indicators = "symbols"
             .unwrap_err()
             .to_string();
         assert!(wrong_type.contains("\"auto\", \"always\", \"off\", or a legacy boolean"));
+    }
+
+    #[test]
+    fn ui_language_defaults_to_english_and_parses_both_values() {
+        use crate::i18n::Language;
+
+        assert_eq!(Config::default().ui.language, Language::En);
+        let missing: Config = toml::from_str("[ui]\nsidebar_width = 30").unwrap();
+        assert_eq!(missing.ui.language, Language::En);
+        let no_ui: Config = toml::from_str("").unwrap();
+        assert_eq!(no_ui.ui.language, Language::En);
+        let en: Config = toml::from_str("[ui]\nlanguage = \"en\"").unwrap();
+        assert_eq!(en.ui.language, Language::En);
+        let pt: Config = toml::from_str("[ui]\nlanguage = \"pt-BR\"").unwrap();
+        assert_eq!(pt.ui.language, Language::PtBr);
+    }
+
+    #[test]
+    fn ui_language_rejects_unknown_values_with_a_clear_error() {
+        for bad in ["\"fr\"", "\"pt\"", "\"PT-BR\"", "\"\"", "3", "true"] {
+            let error = toml::from_str::<Config>(&format!("[ui]\nlanguage = {bad}"))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("language"), "{bad}: {error}");
+        }
+        let error = toml::from_str::<Config>("[ui]\nlanguage = \"fr\"")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("pt-BR"), "{error}");
     }
 
     #[test]

@@ -9,6 +9,13 @@ mod text_editing;
 mod voice_dictation;
 mod voice_review;
 
+/// Shell config rendering Portuguese, for tests that preserve the legacy pt-BR texts.
+pub(super) fn pt_config() -> ClientShellConfig {
+    let mut config = Config::default();
+    config.ui.language = crate::i18n::Language::PtBr;
+    ClientShellConfig::from_config(&config)
+}
+
 pub(super) fn snapshot() -> ClientShellSnapshot {
     ClientShellSnapshot {
         boot_id: "boot-1".into(),
@@ -260,6 +267,7 @@ mod endpoint_requests;
 mod endpoints;
 mod graphics;
 mod history_view;
+mod i18n_frames;
 #[path = "input.rs"]
 mod input_domain;
 mod keybindings_settings;

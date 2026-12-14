@@ -373,6 +373,7 @@ fn pages_and_api_without_token_are_401() {
         "/app.js",
         "/style.css",
         "/lib.js",
+        "/i18n.js",
         "/favicon.ico",
         "/api/attention",
         "/api/events",
@@ -436,6 +437,10 @@ fn cookie_serves_pages_and_get_api() {
     assert!(head.contains("javascript"));
     assert!(body.contains("session.snapshot") || body.contains("api("));
     assert_eq!(h.request("GET", "/style.css", &headers, "").0, 200);
+    let (status, head, body) = h.request("GET", "/i18n.js", &headers, "");
+    assert_eq!(status, 200);
+    assert!(head.contains("javascript"));
+    assert!(body.contains("pt-BR") && body.contains("export function t("));
     assert_eq!(h.request("GET", "/api/events", &headers, "").0, 200);
     let wrong = vec![
         ("Host", h.host()),
@@ -490,7 +495,7 @@ fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
     let h = Harness::new();
     let headers = h.cookie_headers();
     let mut assets = Vec::new();
-    for path in ["/", "/app.js", "/style.css", "/lib.js"] {
+    for path in ["/", "/app.js", "/style.css", "/lib.js", "/i18n.js"] {
         let (status, head, body) = h.request("GET", path, &headers, "");
         assert_eq!(status, 200, "{path}");
         assert!(
@@ -514,23 +519,38 @@ fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
     let html = &assets[0];
     assert!(!html.contains("style=") && !html.contains(" onclick="));
     assert!(html.contains(r#"<script type="module" src="/app.js"></script>"#));
-    assert!(html.contains("Copiar rascunho"));
-    assert!(html.contains("ditado disponível na TUI (prefix+shift+v) nesta versão"));
+    // Textos vêm de i18n.js (inglês padrão, PT-BR opcional); o HTML só traz chaves.
+    assert!(html.contains(r#"<html lang="en""#));
+    assert!(html.contains(r#"data-i18n="btn.copy""#));
+    assert!(html.contains(r#"id="langEn""#) && html.contains(r#"id="langPt""#));
+    let i18n = &assets[4];
+    assert!(i18n.contains("Copy draft") && i18n.contains("Copiar rascunho"));
+    assert!(i18n.contains("dictation is available in the TUI (prefix+shift+v) in this version"));
+    assert!(i18n.contains("ditado disponível na TUI (prefix+shift+v) nesta versão"));
+    assert!(!i18n.contains("navigator.language"));
     assert!(html.contains(r#"id="dictate" aria-disabled="true""#));
     assert!(html.contains(r#"href="/style.css""#));
+    // Único script externo (módulo), sem inline; i18n.js entra por import.
     assert_eq!(html.matches("<script").count(), 1);
+    assert!(assets[1].contains("from './i18n.js'") && assets[3].contains("from \"./i18n.js\""));
     // Rótulos de estado: forma + palavra.
     let js = &assets[3];
     assert!(assets[1].contains("credentials: 'same-origin'"));
     assert!(assets[1].contains("X-Mercury-IDE"));
     assert!(assets[1].contains("attachment.stage"));
     assert!(assets[1].contains("agent.prompt"));
+    for key in ["needs_you", "finished_unseen", "working"] {
+        assert!(js.contains(key), "{key}");
+    }
     for label in [
         "precisa de você",
         "trabalhando sozinho",
         "terminou e não visto",
+        "needs you",
+        "working on its own",
+        "finished, not seen",
     ] {
-        assert!(js.contains(label), "{label}");
+        assert!(i18n.contains(label), "{label}");
     }
     for glyph in ["×", "◐", "✓"] {
         assert!(js.contains(glyph), "{glyph}");

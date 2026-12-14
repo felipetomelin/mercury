@@ -49,7 +49,7 @@ try {
  const ide=start(binary,['ide']);
  const url=await new Promise((resolve,reject)=>{let text='';ide.stdout.on('data',d=>{text+=d;const match=text.match(/http:\/\/127\.0\.0\.1:\d+\/[^\s]*/);if(match)resolve(match[0]);});setTimeout(()=>reject(Error('no IDE URL '+logs.join('').replace(/([?&#](?:token|t)=)[A-Za-z0-9_-]+/g, '$1REDACTED').slice(-1000))),10000);});
  const origin = new URL(url).origin;
- for (const path of ['/', '/app.js', '/lib.js', '/style.css', '/api/attention']) assert.equal((await fetch(origin+path)).status,401);
+ for (const path of ['/', '/app.js', '/lib.js', '/i18n.js', '/style.css', '/api/attention']) assert.equal((await fetch(origin+path)).status,401);
  const entry = await fetch(url,{redirect:'manual'});
  assert.equal(entry.status,302); assert.equal(entry.headers.get('location'),'/');
  const sessionCookie = entry.headers.get('set-cookie');
@@ -102,14 +102,82 @@ try {
  await cmd('Runtime.enable');await cmd('Log.enable');await cmd('Network.enable');await cmd('Page.enable');
  await cmd('Page.navigate',{url});
  await new Promise(r=>setTimeout(r,1500));
- assert.deepEqual(await evaluate(`[...document.querySelectorAll('.grp span:first-child')].map(e=>e.textContent)`), ['Precisa de você','Terminou e não visto','Trabalhando']);
- await until(()=>evaluate(`!!document.querySelector('#rows .row') || document.querySelector('#rows .empty')?.textContent.includes('Nenhum')`));
+ const groupTitles=()=>evaluate(`[...document.querySelectorAll('.grp span:first-child')].map(e=>e.textContent)`);
+ // Default is English with no saved choice; navigator.language is not consulted.
+ assert.equal(await evaluate(`document.documentElement.lang`),'en');
+ assert.equal(await evaluate(`localStorage.getItem('mercury-lang')`),null);
+ assert.deepEqual(await groupTitles(), ['Needs you','Finished, not seen','Working']);
+ assert.equal(await evaluate(`document.querySelector('#send').textContent`),'Send');
+ assert.equal(await evaluate(`document.querySelector('#msg').placeholder.startsWith('Write your message')`),true);
+ await until(()=>evaluate(`!!document.querySelector('#rows .row') || document.querySelector('#rows .empty')?.textContent.includes('No agent')`));
  await new Promise(r=>setTimeout(r,1000));
  await evaluate(`(() => {const input=document.querySelector('#file');const transfer=new DataTransfer();transfer.items.add(new File([Uint8Array.from(atob('${png.toString('base64')}'),c=>c.charCodeAt(0))],'browser.png',{type:'image/png'}));input.files=transfer.files;input.dispatchEvent(new Event('change'));})()`);
- await until(()=>evaluate(`document.querySelector('#attWrap .n2')?.textContent.includes('pronto')`));
+ await until(()=>evaluate(`document.querySelector('#attWrap .n2')?.textContent.includes('ready')`));
  await evaluate(`document.querySelector('#attWrap .x').click()`);
  console.log('real browser PNG upload through cookie and CSRF: PASS');
  console.log('initial state',await evaluate(`({rows:document.querySelectorAll('.row').length, banner:document.querySelector('#conn').hidden, ch:document.querySelector('#ch').innerText})`));
+ // Language selector: visible, accessible, switches live, persists, no console errors.
+ const picker=await evaluate(`(() => {const g=document.querySelector('.langsw');const b=[...g.querySelectorAll('button')].map(e=>({id:e.id,text:e.textContent,pressed:e.getAttribute('aria-pressed'),w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height,visible:e.getClientRects().length>0}));return {role:g.getAttribute('role'),aria:g.getAttribute('aria-label'),b};})()`);
+ console.log('language picker',JSON.stringify(picker));
+ assert.equal(picker.role,'group');assert.equal(picker.aria,'Language');
+ for(const b of picker.b){assert.ok(b.visible&&b.w>=44&&b.h>=44,JSON.stringify(b));}
+ assert.deepEqual(picker.b.map(b=>b.pressed),['true','false']);
+ await evaluate(`document.querySelector('#langPt').click()`);
+ assert.equal(await evaluate(`document.documentElement.lang`),'pt-BR');
+ assert.equal(await evaluate(`localStorage.getItem('mercury-lang')`),'pt-BR');
+ assert.deepEqual(await groupTitles(), ['Precisa de você','Terminou e não visto','Trabalhando']);
+ assert.equal(await evaluate(`document.querySelector('#send').textContent`),'Enviar');
+ assert.equal(await evaluate(`document.querySelector('#enqueue').textContent`),'Enfileirar');
+ assert.equal(await evaluate(`document.querySelector('#theme').getAttribute('aria-label')`),'Alternar tema claro ou escuro');
+ assert.equal(await evaluate(`document.querySelector('.langsw').getAttribute('aria-label')`),'Idioma');
+ assert.equal(await evaluate(`document.querySelector('#tab-queue').textContent`),'Fila');
+ assert.equal(await evaluate(`document.querySelector('#tab-path').textContent`),'Caminho colado');
+ assert.equal(await evaluate(`document.querySelector('#dictate').getAttribute('aria-disabled')`),'true');
+ assert.match(await evaluate(`document.querySelector('#voiceNote').textContent`),/ditado disponível na TUI \(prefix\+shift\+v\) nesta versão/);
+ assert.equal(await evaluate(`document.querySelector('#msg').placeholder.startsWith('Escreva a mensagem')`),true);
+ assert.deepEqual(await evaluate(`[...document.querySelectorAll('.langsw button')].map(b=>b.getAttribute('aria-pressed'))`),['false','true']);
+ // Persists after reload (same origin cookie), then switches back without reload.
+ await cmd('Page.reload');await new Promise(r=>setTimeout(r,1500));
+ await until(()=>evaluate(`!!document.querySelector('#rows .row')`));
+ assert.equal(await evaluate(`document.documentElement.lang`),'pt-BR');
+ assert.deepEqual(await groupTitles(), ['Precisa de você','Terminou e não visto','Trabalhando']);
+ assert.equal(await evaluate(`document.querySelector('#rows .row .l2').textContent.length>0`),true);
+ assert.ok((await evaluate(`document.querySelector('#rows').innerText`)).match(/precisa de você|terminou e não visto|trabalhando sozinho/));
+ // The stored value is only the language code.
+ assert.deepEqual(await evaluate(`Object.keys(localStorage).sort().map(k=>[k,localStorage.getItem(k)]).filter(([k])=>k==='mercury-lang')`),[['mercury-lang','pt-BR']]);
+ for(const width of [1440,390]){
+  await cmd('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+  const ptMeasure=await evaluate(`(() => {const out=[];for(const view of ['list','chat','detail']){document.querySelector('[data-view="'+view+'"]')?.click();out.push({view,overflow:Math.max(0,document.documentElement.scrollWidth-innerWidth),small:[...document.querySelectorAll('button')].filter(e=>e.getClientRects().length).map(e=>({label:e.innerText||e.ariaLabel,w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height})).filter(e=>e.w<44||e.h<44)});}return out;})()`);
+  console.log('pt-BR viewport',width,JSON.stringify(ptMeasure));for(const m of ptMeasure){assert.equal(m.overflow,0);assert.deepEqual(m.small,[]);}
+ }
+ await cmd('Emulation.clearDeviceMetricsOverride');
+ await evaluate(`document.querySelector('[data-view="list"]')?.click();document.querySelector('#langEn').click()`);
+ assert.equal(await evaluate(`document.documentElement.lang`),'en');
+ assert.deepEqual(await groupTitles(), ['Needs you','Finished, not seen','Working']);
+ assert.equal(await evaluate(`localStorage.getItem('mercury-lang')`),'en');
+ // Keyboard focus is visible on the picker and URL ?lang= does not override a saved choice.
+ await cmd('Page.bringToFront');
+ await evaluate(`document.activeElement?.blur();document.body.focus()`);
+ let focusStyle=null;
+ for(let i=0;i<30&&!focusStyle;i++){
+  await cmd('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  await cmd('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  focusStyle=await evaluate(`document.activeElement.id==='langPt'?{style:getComputedStyle(document.activeElement).outlineStyle,width:getComputedStyle(document.activeElement).outlineWidth}:null`);
+ }
+ console.log('language keyboard focus outline',JSON.stringify(focusStyle));
+ assert.ok(focusStyle,'Tab never reached the language button');
+ assert.equal(focusStyle.style,'solid');assert.equal(focusStyle.width,'2px');
+ await cmd('Page.navigate',{url:origin+'/?lang=pt-BR'});await new Promise(r=>setTimeout(r,1500));
+ await until(()=>evaluate(`!!document.querySelector('#rows .row')`));
+ assert.equal(await evaluate(`document.documentElement.lang`),'en');
+ await evaluate(`localStorage.removeItem('mercury-lang')`);
+ await cmd('Page.navigate',{url:origin+'/?lang=fr'});await new Promise(r=>setTimeout(r,1500));
+ await until(()=>evaluate(`!!document.querySelector('#rows .row')`));
+ assert.equal(await evaluate(`document.documentElement.lang`),'en');
+ assert.equal(await evaluate(`localStorage.getItem('mercury-lang')`),null);
+ console.log('language selector: default en, click to pt-BR and back, persists across reload, saved choice beats URL, invalid URL ignored, targets >=44px, no overflow 1440/390: PASS');
+ await cmd('Page.navigate',{url:origin+'/'});await new Promise(r=>setTimeout(r,1500));
+ await until(()=>evaluate(`!!document.querySelector('#rows .row')`));
  await evaluate(`(() => {
   document.querySelector('.mnav [data-view="chat"]').click();
   const msg=document.querySelector('#msg');msg.value='revise antes de enviar';msg.dispatchEvent(new Event('input'));
@@ -121,7 +189,7 @@ try {
   const input=document.querySelector('#file');input.files=files.files;input.dispatchEvent(new Event('change'));
  })()`);
  const composer=await evaluate(`({files:document.querySelectorAll('#attWrap li').length,limit:document.querySelector('#alerts').innerText,path:document.querySelector('#paths code').innerText,blocked:document.querySelector('#send').getAttribute('aria-disabled')})`);
- console.log('composer limits and path',composer);assert.equal(composer.files,20);assert.match(composer.limit,/Limite de 20/);assert.equal(composer.path, '@src/plano\\ de\\ revisão.md');assert.equal(composer.blocked,'true');
+ console.log('composer limits and path',composer);assert.equal(composer.files,20);assert.match(composer.limit,/Limit of 20 files/);assert.equal(composer.path, '@src/plano\\ de\\ revisão.md');assert.equal(composer.blocked,'true');
  for(const width of [1440,390]){
   await cmd('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
   const measure=await evaluate(`(() => {const views=['list','chat','detail']; const out=[];for(const view of views){document.querySelector('[data-view="'+view+'"]')?.click();out.push({view,overflow:Math.max(0,document.documentElement.scrollWidth-innerWidth),columns:getComputedStyle(document.querySelector('#app')).gridTemplateColumns,small:[...document.querySelectorAll('button')].filter(e=>e.getClientRects().length).map(e=>({label:e.innerText||e.ariaLabel,w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height})).filter(e=>e.w<44||e.h<44)});} return out;})()`);
@@ -133,7 +201,7 @@ try {
  await cmd('Page.bringToFront');
  const originalClipboard = await evaluate(`navigator.clipboard.readText()`);
  await evaluate(`(() => {document.querySelector('.mnav [data-view="chat"]').click();while(document.querySelector('#attWrap .x'))document.querySelector('#attWrap .x').click();document.querySelector('#copy').click();})()`);
- await until(()=>evaluate(`document.querySelector('#why').textContent.includes('Rascunho copiado')`));
+ await until(()=>evaluate(`document.querySelector('#why').textContent.includes('Draft copied')`));
  const copied=await evaluate(`navigator.clipboard.readText()`);assert.equal(copied,'revise antes de enviar @src/plano\\ de\\ revisão.md');
  await evaluate(`navigator.clipboard.writeText(${JSON.stringify(originalClipboard)})`);
  await evaluate(`(() => {const m=document.querySelector('#msg');m.focus();m.setSelectionRange(m.value.length,m.value.length);})()`);
@@ -141,7 +209,7 @@ try {
  await cmd('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
  assert.equal(prompts.length,0);assert.ok((await evaluate(`document.querySelector('#msg').value`)).includes('\n'));
  await evaluate(`document.querySelector('#send').click()`);
- await until(()=>evaluate(`document.querySelector('#alerts').textContent.includes('Falha ao enviar')`));
+ await until(()=>evaluate(`document.querySelector('#alerts').textContent.includes('Failed to send')`));
  assert.equal(prompts.length,1);assert.match(await evaluate(`document.querySelector('#msg').value`),/revise antes/);
  await evaluate(`document.querySelector('#msg').focus()`);
  await cmd('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2});
@@ -196,7 +264,7 @@ try {
  // An uncertain enqueue failure must retain the draft, without an automatic retry.
  await evaluate(`document.querySelector('.mnav [data-view="chat"]').click()`);
  await setDraft('invalid control\u001b'); await evaluate(`document.querySelector('#enqueue').click()`);
- await until(()=>evaluate(`document.querySelector('#alerts').textContent.includes('Falha ao enfileirar')`));
+ await until(()=>evaluate(`document.querySelector('#alerts').textContent.includes('Failed to queue')`));
  assert.equal(await evaluate(`document.querySelector('#msg').value`),'invalid control\u001b');
  await new Promise(r=>setTimeout(r,3200));
  assert.equal((await socketCall('queue.list',{queue_id:queue.id})).result.queues[0].items.length,2);
@@ -208,7 +276,7 @@ try {
  await until(()=>evaluate(`!!document.querySelector('[data-queue-action="pause"]') && !document.querySelector('[data-queue-action="pause"]').disabled`));
  await evaluate(`(() => {const original=window.fetch;window.failNextQueueAction=true;window.fetch=async(...args)=>{if(window.failNextQueueAction && args[1]?.body && /"queue\\.(pause|resume|cancel)"/.test(args[1].body)){window.failNextQueueAction=false;throw new Error('induced queue failure');}return original(...args);};})()`);
  await evaluate(`document.querySelector('[data-queue-action="pause"]').click()`);
- await until(()=>evaluate(`document.querySelector('#tp').textContent.includes('Falha ao alterar fila')`));
+ await until(()=>evaluate(`document.querySelector('#tp').textContent.includes('Failed to change the queue')`));
  assert.equal(await evaluate(`[...document.querySelectorAll('[data-queue-action]')].every(b=>!b.disabled)`),true);
  assert.equal((await socketCall('queue.list',{queue_id:queue.id})).result.queues[0].paused,false);
  await evaluate(`document.querySelector('[data-queue-action="pause"]').click()`);
@@ -260,7 +328,7 @@ try {
  assert.ok(newer.completion_seq > before.completion_seq);
  await httpRpc('attention.mark_seen',{pane_id:completedPane,completion_seq:before.completion_seq});
  assert.equal((await socketCall('attention.get')).result.entries.find(e=>e.pane_id===completedPane).completion_seq,newer.completion_seq);
- await until(()=>evaluate(`document.querySelector('.row[data-id="${completedPane}"]')?.textContent.includes('terminou e não visto')`));
+ await until(()=>evaluate(`document.querySelector('.row[data-id="${completedPane}"]')?.textContent.includes('finished, not seen')`));
  await evaluate(`document.querySelector('.mnav [data-view="detail"]').click()`);
  await until(async()=>!(await socketCall('attention.get')).result.entries.some(e=>e.pane_id===completedPane));
  console.log('IDE opening session/detail shares seen with CLI; stale acknowledgement preserves a new completion: PASS');

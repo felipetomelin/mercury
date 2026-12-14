@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 // Node 26 `--check file.js` pode tratar um módulo ambíguo como CommonJS.
 // Exija a gramática ESM que o navegador realmente usa, inclusive para app.js.
 test("todos os módulos compilam como ESM", () => {
-  for (const name of ["app.js", "lib.js", "test/browser-smoke.mjs"]) {
+  for (const name of ["app.js", "lib.js", "i18n.js", "test/browser-smoke.mjs"]) {
     const result = spawnSync(process.execPath, ["--input-type=module", "--check"], {
       input: readFileSync(new URL("../" + name, import.meta.url), "utf8"), encoding: "utf8",
     });
@@ -19,6 +19,10 @@ import {
 } from "../lib.js";
 
 import * as queueLib from '../lib.js';
+import { setLang } from "../i18n.js";
+
+// Os testes de texto fixam o idioma explicitamente (o padrão é inglês).
+const inLang = (code, fn) => () => { setLang(code); try { fn(); } finally { setLang("en"); } };
 
 test('fila fixa pane e terminal exibidos e preserva texto exato', () => {
   assert.equal(typeof queueLib.queueRequest, 'function');
@@ -26,11 +30,17 @@ test('fila fixa pane e terminal exibidos e preserva texto exato', () => {
     {target:'w1:p1', expected_terminal_id:'term-old', text:'  texto\nseguinte\t'});
 });
 
-test('fila mostra os cinco estados e cancela somente queued', () => {
+test('fila mostra os cinco estados e cancela somente queued (PT-BR)', inLang('pt-BR', () => {
   assert.equal(typeof queueLib.queueItemState, 'function');
   const cases = {queued:'Na fila',sending:'Submetendo',sent:'Submetida à PTY',cancelled:'Cancelada',failed:'Falhou — sem reenvio automático'};
   for (const [state,label] of Object.entries(cases)) assert.deepEqual(queueLib.queueItemState(state), {label,cancellable:state==='queued'});
   assert.deepEqual(queueLib.queueItemState('unknown'),{label:'Estado desconhecido',cancellable:false});
+}));
+
+test('fila mostra os cinco estados e cancela somente queued (EN padrão)', () => {
+  const cases = {queued:'Queued',sending:'Submitting',sent:'Submitted to the PTY',cancelled:'Cancelled',failed:'Failed, no automatic resend'};
+  for (const [state,label] of Object.entries(cases)) assert.deepEqual(queueLib.queueItemState(state), {label,cancellable:state==='queued'});
+  assert.deepEqual(queueLib.queueItemState('unknown'),{label:'Unknown state',cancellable:false});
 });
 
 const cfg = (extra) => ({ absolute: false, quote: false, prefix: "@", ...extra });
@@ -79,6 +89,7 @@ test("caractere de controle é recusado", () => {
   for (const bad of ["/w/a\nb.png", "/w/a\u001b[2Jb.png", "/w/a\u0085b.png"]) {
     const out = formatPastePath(bad, "/w", cfg());
     assert.equal(out.ok, false, JSON.stringify(bad));
+    assert.match(out.error, /control character/);
   }
 });
 
@@ -96,16 +107,23 @@ test("normalizePastedPath aceita caminhos e recusa prosa", () => {
   assert.equal(normalizePastedPath(""), null);
 });
 
-test("anexos: 16 MiB por arquivo", () => {
+test("anexos: 16 MiB por arquivo (PT-BR)", inLang("pt-BR", () => {
   const ok = planAttachments([{ name: "a.png", size: 16 * MIB, type: "image/png" }], 0);
   assert.equal(ok.accepted[0].error, "");
   const big = planAttachments([{ name: "g.png", size: 16 * MIB + 1, type: "image/png" }], 0);
   assert.match(big.accepted[0].error, /Imagem de 16,0 MiB excede o limite de 16 MiB/);
   const log = planAttachments([{ name: "t.log", size: 18 * MIB, type: "text/plain" }], 0);
   assert.match(log.accepted[0].error, /^Arquivo de 18,0 MiB/);
+}));
+
+test("anexos: 16 MiB por arquivo (EN padrão)", () => {
+  const big = planAttachments([{ name: "g.png", size: 16 * MIB + 1, type: "image/png" }], 0);
+  assert.match(big.accepted[0].error, /^Image of 16\.0 MiB exceeds the 16 MiB limit\./);
+  const log = planAttachments([{ name: "t.log", size: 18 * MIB, type: "text/plain" }], 0);
+  assert.match(log.accepted[0].error, /^File of 18\.0 MiB/);
 });
 
-test("anexos: no máximo 20 por mensagem", () => {
+test("anexos: no máximo 20 por mensagem", inLang("pt-BR", () => {
   const files = Array.from({ length: 21 }, (_, i) => ({ name: `d${i}.md`, size: 10, type: "text/markdown" }));
   const plan = planAttachments(files, 0);
   assert.equal(plan.accepted.length, MAX_FILES);
@@ -116,6 +134,11 @@ test("anexos: no máximo 20 por mensagem", () => {
   assert.match(overflowMessage(plan.overflow), /Limite de 20 arquivos por mensagem\. 1 arquivo não foi adicionado: d20\.md\./);
   assert.equal(overflowMessage([]), "");
   assert.match(overflowMessage(["a", "b", "c", "d", "e"]), /a, b, c e mais 2/);
+}));
+
+test("anexos: mensagem de excesso em inglês", () => {
+  assert.equal(overflowMessage(["d20.md"]), "Limit of 20 files per message. 1 file was not added: d20.md. Send the rest in another message.");
+  assert.match(overflowMessage(["a", "b", "c", "d", "e"]), /5 files were not added: a, b, c and 2 more\./);
 });
 
 test("imagem é detectada por tipo ou extensão", () => {
@@ -174,8 +197,11 @@ test("composePrompt junta mensagem e extras na mesma linha", () => {
 test("fmtSize e makeMessageId", () => {
   assert.equal(fmtSize(512), "512 B");
   assert.equal(fmtSize(2048), "2 KiB");
+  assert.equal(fmtSize(3.4 * MIB), "3.4 MiB");
+  setLang("pt-BR");
   assert.equal(fmtSize(3.4 * MIB), "3,4 MiB");
   assert.equal(fmtSize(18.2 * MIB), "18,2 MiB");
+  setLang("en");
   const id = makeMessageId(() => 0.5);
   assert.match(id, /^[A-Za-z0-9_]{1,64}$/);
 });

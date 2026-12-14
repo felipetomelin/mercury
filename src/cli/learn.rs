@@ -5,6 +5,7 @@ use std::io;
 use crate::api::schema::{
     EmptyParams, LearnChangeTarget, LearnListParams, LearnUndoDateParams, Method, Request,
 };
+use crate::i18n::Msg;
 
 pub(super) fn run_learn_command(args: &[String]) -> io::Result<i32> {
     let [command, options @ ..] = args else {
@@ -89,6 +90,7 @@ fn undo_date(options: &[String]) -> io::Result<i32> {
     let Some(outcomes) = response["result"]["outcomes"].as_array() else {
         return super::print_response(&response);
     };
+    let lang = crate::i18n::configured_language();
     let remaining_count = response["result"]["remaining_count"]
         .as_u64()
         .unwrap_or_default();
@@ -111,10 +113,13 @@ fn undo_date(options: &[String]) -> io::Result<i32> {
             );
         }
         if outcomes.is_empty() {
-            println!("Nenhuma alteração Learn encontrada nesta data");
+            println!("{}", Msg::LearnNoChangesDate.text(lang));
         }
         if response["result"]["interrupted"].as_bool() == Some(true) {
-            eprintln!("Undo interrompido; {remaining_count} item(ns) não tentados. Confira o ledger antes de tentar novamente");
+            eprintln!(
+                "{}",
+                Msg::LearnUndoInterrupted.fmt(lang, &[&remaining_count])
+            );
         }
     }
     Ok(if failed { 1 } else { 0 })
@@ -148,7 +153,10 @@ fn list(options: &[String]) -> io::Result<i32> {
         return super::print_response(&response);
     };
     if changes.is_empty() {
-        println!("Nenhuma alteração Learn encontrada");
+        println!(
+            "{}",
+            Msg::LearnNoChanges.text(crate::i18n::configured_language())
+        );
     }
     for change in changes {
         let id = change["id"].as_str().unwrap_or("?");

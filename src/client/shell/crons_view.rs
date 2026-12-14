@@ -11,6 +11,7 @@ use std::borrow::Cow;
 
 use super::render::put_text;
 use super::*;
+use crate::i18n::Msg;
 
 fn format_time(at: Option<i64>) -> String {
     at.and_then(|at| time::OffsetDateTime::from_unix_timestamp(at).ok())
@@ -37,13 +38,14 @@ pub(super) fn render_crons_view(
     if let Some((id, name)) = &state.deleting {
         Clear.render(area, buffer);
         let p = &config.palette;
+        let lang = config.language;
         buffer.set_style(area, Style::default().fg(p.text).bg(p.panel_bg));
         for (i, line) in [
-            format!("Excluir agendamento: {name}"),
+            Msg::CronsDeleteTitle.fmt(lang, &[name]),
             format!("ID: {id}"),
-            "Remove execuções futuras e preserva histórico/logs.".into(),
-            "Execução já iniciada continua.".into(),
-            "y confirmar exclusão · Esc cancelar".into(),
+            Msg::CronsDeleteInfoRemoves.text(lang).into(),
+            Msg::CronsDeleteInfoRunning.text(lang).into(),
+            Msg::CronsDeleteConfirm.text(lang).into(),
             state.error.clone().unwrap_or_default(),
         ]
         .iter()
@@ -83,18 +85,19 @@ pub(super) fn render_crons_view(
         return;
     }
     let palette = &config.palette;
+    let lang = config.language;
     Clear.render(area, buffer);
     buffer.set_style(area, Style::default().fg(palette.text).bg(palette.panel_bg));
     let (title, hint) = match state.page {
         CronsPage::Jobs => (
-            "Crons · jobs",
-            "a criar  Enter detalhe  n executar  p pausar  e editar  d excluir  r atualizar",
+            Msg::CronsTitleJobs.text(lang),
+            Msg::CronsHintJobs.text(lang),
         ),
         CronsPage::Runs => (
-            "Crons · detalhe e histórico",
-            "Enter log  e editar  d excluir  p pausar  r atualizar  Esc voltar",
+            Msg::CronsTitleRuns.text(lang),
+            Msg::CronsHintRuns.text(lang),
         ),
-        CronsPage::Log => ("Crons · log", "↑↓ rolar  Esc detalhe  q sair"),
+        CronsPage::Log => (Msg::CronsTitleLog.text(lang), Msg::CronsHintLog.text(lang)),
     };
     put_text(
         buffer,
@@ -126,17 +129,21 @@ pub(super) fn render_crons_view(
             .get(state.selected_job)
             .is_some_and(|j| !j.enabled)
         {
-            "[p Retomar]"
+            Msg::CronsButtonResume.text(lang)
         } else {
-            "[p Pausar]"
+            Msg::CronsButtonPause.text(lang)
         };
         for (row, controls) in [
             vec![
-                ("[a Criar]", 'a'),
-                ("[e Editar]", 'e'),
-                ("[d Excluir]", 'd'),
+                (Msg::CronsButtonCreate.text(lang), 'a'),
+                (Msg::CronsButtonEdit.text(lang), 'e'),
+                (Msg::CronsButtonDelete.text(lang), 'd'),
             ],
-            vec![(pause, 'p'), ("[n Executar]", 'n'), ("[r Atualizar]", 'r')],
+            vec![
+                (pause, 'p'),
+                (Msg::CronsButtonRun.text(lang), 'n'),
+                (Msg::CronsButtonRefresh.text(lang), 'r'),
+            ],
         ]
         .into_iter()
         .enumerate()
@@ -205,13 +212,15 @@ pub(super) fn render_crons_view(
             .jobs
             .iter()
             .map(|job| {
-                Cow::Owned(format!(
-                    "{}  {}  [{}]  próximo {}  último {}",
-                    if job.enabled { "●" } else { "○" },
-                    job.name,
-                    job.target_kind,
-                    format_time(job.next_run_at),
-                    job.last_status.as_deref().unwrap_or("—"),
+                Cow::Owned(Msg::CronsJobRow.fmt(
+                    lang,
+                    &[
+                        &if job.enabled { "●" } else { "○" },
+                        &job.name,
+                        &job.target_kind,
+                        &format_time(job.next_run_at),
+                        &job.last_status.as_deref().unwrap_or("—"),
+                    ],
                 ))
             })
             .collect(),
@@ -219,22 +228,26 @@ pub(super) fn render_crons_view(
             let mut detail = Vec::new();
             if let Some(job) = state.jobs.get(state.selected_job) {
                 detail.push(Cow::Owned(format!("{} · {}", job.name, job.id)));
-                detail.push(Cow::Owned(format!(
-                    "Agenda: {}  Próximo: {}",
-                    job.schedule,
-                    format_time(job.next_run_at)
-                )));
-                detail.push(Cow::Owned(format!(
-                    "Estado: {}  Último: {}",
-                    if job.enabled { "ativo" } else { "pausado" },
-                    job.last_status.as_deref().unwrap_or("—")
+                detail.push(Cow::Owned(
+                    Msg::CronsDetailSchedule
+                        .fmt(lang, &[&job.schedule, &format_time(job.next_run_at)]),
+                ));
+                detail.push(Cow::Owned(Msg::CronsDetailState.fmt(
+                    lang,
+                    &[
+                        &if job.enabled {
+                            Msg::StateActive.text(lang)
+                        } else {
+                            Msg::StatePaused.text(lang)
+                        },
+                        &job.last_status.as_deref().unwrap_or("—"),
+                    ],
                 )));
             }
             if let Some(definition) = &state.definition {
-                detail.push(Cow::Owned(format!(
-                    "Alvo: {}",
-                    format_target(&definition.target)
-                )));
+                detail.push(Cow::Owned(
+                    Msg::CronsDetailTarget.fmt(lang, &[&format_target(&definition.target, lang)]),
+                ));
                 detail.push(Cow::Owned(format!(
                     "Workdir: {}",
                     definition
@@ -243,14 +256,18 @@ pub(super) fn render_crons_view(
                         .map(|path| path.display().to_string())
                         .unwrap_or_else(|| "—".into())
                 )));
-                detail.push(Cow::Owned(format!(
-                    "Timeout: {}  Fuso: {}",
-                    definition
-                        .timeout_seconds
-                        .map(|seconds| format!("{seconds}s"))
-                        .unwrap_or_else(|| "padrão".into()),
-                    definition.utc_offset.as_deref().unwrap_or("—")
-                )));
+                detail.push(Cow::Owned(
+                    Msg::CronsDetailTimeout.fmt(
+                        lang,
+                        &[
+                            &definition
+                                .timeout_seconds
+                                .map(|seconds| format!("{seconds}s"))
+                                .unwrap_or_else(|| Msg::Default.text(lang).into()),
+                            &definition.utc_offset.as_deref().unwrap_or("—"),
+                        ],
+                    ),
+                ));
                 if let Some(prompt) = target_prompt(&definition.target) {
                     detail.push(Cow::Owned(format!(
                         "Prompt: {}",
@@ -258,26 +275,28 @@ pub(super) fn render_crons_view(
                     )));
                 }
             } else {
-                detail.push(Cow::Borrowed("Carregando definição…"));
+                detail.push(Cow::Borrowed(Msg::CronsDetailLoading.text(lang)));
             }
-            detail.push(Cow::Borrowed("Histórico (até 50 execuções):"));
+            detail.push(Cow::Borrowed(Msg::CronsHistoryHeader.text(lang)));
             detail.extend(state.runs.iter().map(|run| {
-                Cow::Owned(format!(
-                    "{}  {}  {}  início {}  fim {}  erro {}  {}",
-                    run.status,
-                    run.trigger,
-                    format_time(Some(run.occurrence_at)),
-                    format_time(run.started_at),
-                    format_time(run.finished_at),
-                    run.error_class.as_deref().unwrap_or("—"),
-                    run.id,
+                Cow::Owned(Msg::CronsRunRow.fmt(
+                    lang,
+                    &[
+                        &run.status,
+                        &run.trigger,
+                        &format_time(Some(run.occurrence_at)),
+                        &format_time(run.started_at),
+                        &format_time(run.finished_at),
+                        &run.error_class.as_deref().unwrap_or("—"),
+                        &run.id,
+                    ],
                 ))
             }));
             if state.runs.is_empty() {
                 detail.push(Cow::Borrowed(if state.loading {
-                    "Carregando histórico…"
+                    Msg::CronsHistoryLoading.text(lang)
                 } else {
-                    "Nenhuma execução"
+                    Msg::CronsNoRuns.text(lang)
                 }));
             }
             detail
@@ -292,13 +311,14 @@ pub(super) fn render_crons_view(
     };
     if lines.is_empty() {
         lines.push(Cow::Borrowed(if state.loading {
-            "Carregando…"
+            Msg::CronsLoading.text(lang)
         } else {
             match state.page {
-                CronsPage::Jobs => "Nenhum job agendado",
-                CronsPage::Runs => "Nenhuma execução",
-                CronsPage::Log => "Log vazio",
+                CronsPage::Jobs => Msg::CronsNoJobs,
+                CronsPage::Runs => Msg::CronsNoRuns,
+                CronsPage::Log => Msg::CronsEmptyLog,
             }
+            .text(lang)
         }));
     }
     let selected = match state.page {
@@ -380,17 +400,20 @@ fn detail_header_rows(state: &CronsViewState) -> usize {
         + 1
 }
 
-fn format_target(target: &mercury_cron::JobTarget) -> String {
+fn format_target(target: &mercury_cron::JobTarget, lang: crate::i18n::Language) -> String {
     match target {
         mercury_cron::JobTarget::Headless {
             provider,
             model,
             effort,
             ..
-        } => format!(
-            "{provider} headless  modelo {}  effort {}",
-            model.as_deref().unwrap_or("padrão"),
-            effort.as_deref().unwrap_or("padrão")
+        } => Msg::CronsTargetHeadless.fmt(
+            lang,
+            &[
+                provider,
+                &model.as_deref().unwrap_or_else(|| Msg::Default.text(lang)),
+                &effort.as_deref().unwrap_or_else(|| Msg::Default.text(lang)),
+            ],
         ),
         mercury_cron::JobTarget::Pane { pane_id, .. } => format!("pane {pane_id}"),
         mercury_cron::JobTarget::Script { program, args } => {
@@ -435,8 +458,7 @@ impl ClientShellState {
         };
         if !self.crons_view.loading {
             self.crons_view.notice = None;
-            self.crons_view.error =
-                Some("Crons · não foi possível consultar a listagem no endpoint ativo".into());
+            self.crons_view.error = Some(Msg::CronsListFailed.text(self.config.language).into());
         }
         outcome.repaint = true;
     }
@@ -474,8 +496,7 @@ impl ClientShellState {
         );
         self.crons_view.loading = definition_requested || runs_requested;
         if !definition_requested || !runs_requested {
-            self.crons_view.error =
-                Some("Crons · não foi possível carregar o detalhe completo".into());
+            self.crons_view.error = Some(Msg::CronsDetailFailed.text(self.config.language).into());
         }
         outcome.repaint = true;
     }

@@ -2,7 +2,7 @@ use super::*;
 use crate::api::schema::{KnowledgeAction, Method, ResponseResult};
 #[test]
 fn knowledge_tab_uses_server_api_and_reads_sources_without_starting_agents() {
-    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let mut state = ClientShellState::new(pt_config());
     state.set_snapshot(Box::new(snapshot()));
     state.set_pane_surface(surface());
     state.set_endpoint_methods(Some(
