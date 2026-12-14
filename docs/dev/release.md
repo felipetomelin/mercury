@@ -78,7 +78,7 @@ scripts/release/smoke.sh [path/to/mercury]             # tarball, SHA256SUMS, la
 ## Updater and package managers
 
 `src/update.rs` treats Homebrew Cellar, mise, Nix store and now npm
-(`node_modules/@felipetomelin/mercury-<platform>/bin/mercury[.exe]`) as managed:
+(`node_modules/@ftomelin/mercury-<platform>/bin/mercury[.exe]`) as managed:
 `mercury update` refuses and prints the manager command; background checks and
 the preview channel are skipped/rejected for those installs. The Homebrew
 formula-API check and the stable/preview fetchers in `update.rs` are still
@@ -101,7 +101,7 @@ feed is a separate change.
   instruction). Only `ruby -c` on the rendered file. `brew test` untested;
   `mercury --version` output format assumed to contain the version.
 - `npm publish` and `npm install` from the registry untested; the smoke installs
-  tarballs offline. Scope `@felipetomelin` ownership on npm not checked.
+  tarballs offline. Scope `@ftomelin` ownership on npm not checked.
 - Attestation verification (`gh attestation verify`) not exercised; the
   `attest-build-provenance` action is pinned to the `v2` tag commit.
   Public repo is required for free attestations.

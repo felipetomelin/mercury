@@ -85,7 +85,7 @@ function generatePlatformPackage({ key, source, version, outDir }) {
   fs.writeFileSync(path.join(pkgDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   fs.writeFileSync(
     path.join(pkgDir, 'README.md'),
-    `Platform binary for ${key}. Install \`@felipetomelin/mercury\` instead.\n`,
+    `Platform binary for ${key}. Install \`@ftomelin/mercury\` instead.\n`,
   );
   return pkgDir;
 }

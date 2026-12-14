@@ -1,5 +1,5 @@
 {
-  "name": "@felipetomelin/mercury",
+  "name": "@ftomelin/mercury",
   "version": "0.10.0",
   "description": "Terminal controller for AI coding agents (Claude Code + Codex CLI)",
   "license": "Apache-2.0",
@@ -28,9 +28,9 @@
     "test": "node --test test/*.test.js"
   },
   "optionalDependencies": {
-    "@felipetomelin/mercury-darwin-arm64": "0.10.0",
-    "@felipetomelin/mercury-darwin-x64": "0.10.0",
-    "@felipetomelin/mercury-linux-arm64": "0.10.0",
-    "@felipetomelin/mercury-linux-x64": "0.10.0"
+    "@ftomelin/mercury-darwin-arm64": "0.10.0",
+    "@ftomelin/mercury-darwin-x64": "0.10.0",
+    "@ftomelin/mercury-linux-arm64": "0.10.0",
+    "@ftomelin/mercury-linux-x64": "0.10.0"
   }
 }
