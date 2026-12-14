@@ -114,13 +114,13 @@ ls "$WORK/tgz"
 # install the platform package first and the main one with --no-optional.
 mkdir "$WORK/proj" && cd "$WORK/proj" && npm init -y >/dev/null
 npm install --offline --no-audit --no-fund --silent \
-  "$WORK/tgz/felipetomelin-mercury-$NPM-$VERSION.tgz" >/dev/null
+  "$WORK/tgz/ftomelin-mercury-$NPM-$VERSION.tgz" >/dev/null
 npm install --offline --no-audit --no-fund --silent --omit=optional --no-save \
-  "$WORK/tgz/felipetomelin-mercury-$VERSION.tgz" >/dev/null
+  "$WORK/tgz/ftomelin-mercury-$VERSION.tgz" >/dev/null
 OUT="$(./node_modules/.bin/mercury --version)"
 echo "via npm bin: $OUT"
 echo "$OUT" | grep -q "$VERSION" || fail "npm-resolved binary did not report $VERSION"
-RESOLVED="$(node -e "console.log(require('./node_modules/@felipetomelin/mercury/lib/resolve.js').resolveBinary({resolvePackageJson:(id)=>require.resolve(id,{paths:[process.cwd()]})}))")"
+RESOLVED="$(node -e "console.log(require('./node_modules/@ftomelin/mercury/lib/resolve.js').resolveBinary({resolvePackageJson:(id)=>require.resolve(id,{paths:[process.cwd()]})}))")"
 [ "$(sha "$RESOLVED")" = "$(sha "$BIN")" ] || fail "resolved binary differs from local binary"
 echo "npm resolution ok: $RESOLVED"
 
