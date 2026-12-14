@@ -1,20 +1,32 @@
 // Funções puras da IDE web: sem DOM, sem rede, testáveis com `node --test`.
+import { t, getLang } from "./i18n.js";
 
 export const MIB = 1024 * 1024;
 export const MAX_FILE_BYTES = 16 * MIB;
 export const MAX_FILES = 20;
 
 // Estado = forma + palavra + cor (a cor vem de style.css pela classe).
+// Chaves estáveis (needs_you, finished_unseen, working, idle); rótulos vêm do i18n.
+function state(key, glyph, cls) {
+  return {
+    key, glyph, cls,
+    get label() { return t("urgency." + key + ".label"); },
+    get group() { return t("urgency." + key + ".group"); },
+  };
+}
 export const STATES = {
-  needs_you: { key: "needs_you", glyph: "×", label: "precisa de você", group: "Precisa de você", cls: "need" },
-  finished_unseen: { key: "finished_unseen", glyph: "✓", label: "terminou e não visto", group: "Terminou e não visto", cls: "done" },
-  working: { key: "working", glyph: "◐", label: "trabalhando sozinho", group: "Trabalhando", cls: "work" },
-  idle: { key: "idle", glyph: "·", label: "sem pendência", group: "Sem pendência", cls: "muted" },
+  needs_you: state("needs_you", "×", "need"),
+  finished_unseen: state("finished_unseen", "✓", "done"),
+  working: state("working", "◐", "work"),
+  idle: state("idle", "·", "muted"),
 };
 export const URGENCY_ORDER = ["needs_you", "finished_unseen", "working", "idle"];
 
 export function fmtSize(bytes) {
-  if (bytes >= MIB) return (bytes / MIB).toFixed(1).replace(".", ",") + " MiB";
+  if (bytes >= MIB) {
+    const text = (bytes / MIB).toFixed(1);
+    return (getLang() === "pt-BR" ? text.replace(".", ",") : text) + " MiB";
+  }
   if (bytes >= 1024) return Math.round(bytes / 1024) + " KiB";
   return bytes + " B";
 }
@@ -38,9 +50,7 @@ export function planAttachments(files, existing) {
     room -= 1;
     const item = { name: file.name, size: file.size, type: file.type || "", image: isImage(file), error: "" };
     if (file.size > MAX_FILE_BYTES) {
-      item.error =
-        (item.image ? "Imagem" : "Arquivo") +
-        " de " + fmtSize(file.size) + " excede o limite de 16 MiB. Reduza o arquivo e anexe de novo.";
+      item.error = t(item.image ? "att.tooBig.image" : "att.tooBig.file", fmtSize(file.size));
     }
     accepted.push(item);
   }
@@ -49,12 +59,9 @@ export function planAttachments(files, existing) {
 
 export function overflowMessage(names) {
   if (names.length === 0) return "";
-  const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? " e mais " + (names.length - 3) : "");
-  return (
-    "Limite de " + MAX_FILES + " arquivos por mensagem. " + names.length +
-    (names.length === 1 ? " arquivo não foi adicionado" : " arquivos não foram adicionados") +
-    ": " + shown + ". Envie o restante em outra mensagem."
-  );
+  const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? " " + t("att.andMore", names.length - 3) : "");
+  const count = t(names.length === 1 ? "att.notAdded.one" : "att.notAdded.many", names.length);
+  return t("att.overflow", MAX_FILES, count, shown);
 }
 
 // ---- caminho colado (espelha src/server/attachment_paste.rs, só Unix) ----
@@ -106,7 +113,7 @@ export function formatPastePath(path, root, config) {
     if (rel !== null) shown = rel;
   }
   if (/[\u0000-\u001f\u007f-\u009f]/.test(shown)) {
-    return { ok: false, error: "O caminho tem caractere de controle e não pode ir para a mensagem." };
+    return { ok: false, error: t("path.controlChar") };
   }
   return { ok: true, text: cfg.prefix + (cfg.quote ? quoteDouble(shown) : escapeShell(shown)) };
 }
@@ -168,7 +175,7 @@ export function buildSessions(snapshot, entries) {
       terminalId: agent.terminal_id,
       completionSeq: entry?.completion_seq ?? null,
       name: agent.name || agent.title || agent.display_agent || agent.agent || agent.pane_id,
-      agent: agent.display_agent || agent.agent || "agente",
+      agent: agent.display_agent || agent.agent || null,
       agentKind: agent.agent || null,
       state: entry && STATES[entry.attention] ? entry.attention : "idle",
       status: agent.agent_status,
@@ -193,8 +200,8 @@ export function groupByUrgency(sessions) {
 }
 
 export function queueItemState(state) {
-  const labels = { queued: 'Na fila', sending: 'Submetendo', sent: 'Submetida à PTY', cancelled: 'Cancelada', failed: 'Falhou — sem reenvio automático' };
-  return { label: Object.hasOwn(labels, state) ? labels[state] : 'Estado desconhecido', cancellable: state === 'queued' };
+  const known = ["queued", "sending", "sent", "cancelled", "failed"];
+  return { label: t("queue.state." + (known.includes(state) ? state : "unknown")), cancellable: state === "queued" };
 }
 
 // Buttons lock only while an action runs, the UI is not normal, or the last
