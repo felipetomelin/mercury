@@ -24,13 +24,19 @@ checkout). Nothing here publishes: the workflow only creates a **draft** release
 | Asset | Used by |
 |---|---|
 | `mercury-<ver>-<key>.tar.gz` (mercury, LICENSE, NOTICE, THIRD-PARTY-NOTICES/) | Homebrew |
-| `mercury-<key>` raw binary (unix) / `mercury-windows-x86_64.zip` (mercury.exe, conpty/, THIRD-PARTY-NOTICES/, LICENSE, NOTICE) | `mercury update`, `install.ps1` |
+| `mercury-<key>` raw binary | `mercury update` |
 | `felipetomelin-mercury[-<os>-<arch>]-<ver>.tgz` | npm |
 | `SHA256SUMS`, `latest.json`, `mercury.rb` | verification / updater / tap |
 
-`<key>` = `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`,
-`windows-x86_64` (the keys `src/update.rs` looks up). The unix updater
-downloads the raw binary and the sha256 from `latest.json`.
+`<key>` = `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`
+(the keys `src/update.rs` looks up). The updater downloads the raw binary and
+the sha256 from `latest.json`.
+
+Windows is not a published target for now: Zig 0.16.0 does not compile the
+vendored simdutf for `x86_64-windows-msvc` (see
+`docs/dev/cross-platform-status.md`). The Windows code in the app,
+`distribution/install.ps1` and `scripts/package_windows_conpty.py` are kept for
+when it returns. To reopen, see ADR 0004.
 
 ## Parameters (single points)
 
@@ -82,20 +88,15 @@ feed is a separate change.
 ## Not verified / open
 
 - The workflow has **never run** on GitHub: only `actionlint` 1.7.12 and YAML
-  parse. Runner labels (`macos-15-intel`, `ubuntu-22.04-arm`, `windows-2022`),
-  Zig/Rust toolchain steps on Windows and Linux-arm, and the Windows packaging
-  path (`package_windows_conpty.ps1` runs `dotnet nuget verify` and Authenticode
-  checks) are unexercised. The Windows job needs `LIBGHOSTTY_VT_WINDOWS_LIBC`
-  or a working MSVC environment for the Zig libghostty build: unverified.
+  parse. Runner labels (`macos-15-intel`, `ubuntu-22.04-arm`) and the Zig/Rust toolchain steps on
+  Linux-arm are unexercised. There is no Windows row in the release matrix.
 - Only macOS arm64 was smoke-tested locally, with the debug binary unless a
-  release build was passed. No Linux/Intel/Windows binary was built.
+  release build was passed. No Linux/Intel binary was built.
 - macOS voice build (`macos_capture.m`) is not in this base; if the voice
   branch adds it, rerun the macOS jobs. The voice model is **not** packaged.
 - No signing/notarization (macOS Gatekeeper will warn on downloaded binaries;
   Homebrew installs avoid quarantine, npm too, raw `mercury update` downloads
-  may not). Windows Authenticode for `mercury.exe` also not done. Windows arm64
-  is not built (ConPTY bundle for arm64 OpenConsole is shipped inside the x64
-  zip, but the exe is x64 only).
+  may not). Windows is out of the release (see above).
 - `brew audit` not run: the formula isn't in a local tap (not created, by
   instruction). Only `ruby -c` on the rendered file. `brew test` untested;
   `mercury --version` output format assumed to contain the version.

@@ -3,8 +3,7 @@
 // Generates publishable npm packages from release binaries.
 //
 //   node scripts/generate-platform-packages.js --version 0.9.3 --out ./out \
-//     --source darwin-arm64=/path/to/mercury \
-//     --source win32-x64=/path/to/stage-dir   (dir must contain mercury.exe)
+//     --source darwin-arm64=/path/to/mercury
 //
 // Writes out/<platform>/ for each --source and out/mercury/ (the main package
 // with exact-pinned optionalDependencies for ALL supported platforms).
@@ -20,7 +19,6 @@ const OS_CPU = {
   // Linux binaries are glibc builds (see docs/dev/release.md).
   'linux-arm64': { os: ['linux'], cpu: ['arm64'], libc: ['glibc'] },
   'linux-x64': { os: ['linux'], cpu: ['x64'], libc: ['glibc'] },
-  'win32-x64': { os: ['win32'], cpu: ['x64'] },
 };
 const COMMON = {
   license: 'Apache-2.0',

@@ -75,15 +75,9 @@ jobs:
           set -euo pipefail
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/zig.$ZIG_EXT" \
             "https://ziglang.org/download/${ZIG_VERSION}/${ZIG_FOLDER}.${ZIG_EXT}"
-          if [ "$ZIG_EXT" = zip ]; then
-            powershell -NoProfile -Command "Expand-Archive -LiteralPath \"$(cygpath -w "$RUNNER_TEMP/zig.zip")\" -DestinationPath \"$(cygpath -w "$RUNNER_TEMP")\""
-            zig_bin="$(cygpath -m "$RUNNER_TEMP/$ZIG_FOLDER/zig.exe")"
-            cache="$(cygpath -m "$RUNNER_TEMP/zig-cache")"
-          else
-            tar -xf "$RUNNER_TEMP/zig.$ZIG_EXT" -C "$RUNNER_TEMP"
-            zig_bin="$RUNNER_TEMP/$ZIG_FOLDER/zig"
-            cache="$RUNNER_TEMP/zig-cache"
-          fi
+          tar -xf "$RUNNER_TEMP/zig.$ZIG_EXT" -C "$RUNNER_TEMP"
+          zig_bin="$RUNNER_TEMP/$ZIG_FOLDER/zig"
+          cache="$RUNNER_TEMP/zig-cache"
           "$zig_bin" version
           echo "ZIG=$zig_bin" >> "$GITHUB_ENV"
           echo "ZIG_GLOBAL_CACHE_DIR=$cache" >> "$GITHUB_ENV"
@@ -102,7 +96,6 @@ jobs:
           echo "$out"
           case "$out" in *"$VERSION"*) ;; *) echo "version mismatch: expected $VERSION" >&2; exit 1;; esac
       - name: Package (unix tarball + raw binary)
-        if: ${{ matrix.ext == '' }}
         shell: bash
         run: |
           python3 scripts/release/package.py unix \
@@ -112,20 +105,6 @@ jobs:
             --out-dir dist
           mkdir -p npm-stage
           cp "target/${{ matrix.rust_target }}/release/mercury" "npm-stage/mercury"
-      - name: Package (Windows zip with pinned ConPTY bundle)
-        if: ${{ matrix.ext == '.exe' }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          # package_windows_conpty.ps1 stages mercury.exe + conpty/ + THIRD-PARTY-NOTICES/,
-          # verifies Microsoft signatures and archives it.
-          ./scripts/package_windows_conpty.ps1 `
-            -MercuryExe "target/${{ matrix.rust_target }}/release/mercury.exe" `
-            -PackagePath "$env:RUNNER_TEMP/conpty.nupkg" `
-            -StageDir "$PWD/npm-stage" `
-            -OutputPath "$PWD/dist/mercury-${{ matrix.key }}.zip"
-          python scripts/release/package.py zip-extras --archive "dist/mercury-${{ matrix.key }}.zip"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dist-${{ matrix.key }}

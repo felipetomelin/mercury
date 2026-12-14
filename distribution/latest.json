@@ -7,15 +7,13 @@
     "linux-x86_64": "https://example.invalid/releases/download/v0.0.0/mercury-linux-x86_64",
     "linux-aarch64": "https://example.invalid/releases/download/v0.0.0/mercury-linux-aarch64",
     "macos-x86_64": "https://example.invalid/releases/download/v0.0.0/mercury-macos-x86_64",
-    "macos-aarch64": "https://example.invalid/releases/download/v0.0.0/mercury-macos-aarch64",
-    "windows-x86_64": "https://example.invalid/releases/download/v0.0.0/mercury-windows-x86_64.zip"
+    "macos-aarch64": "https://example.invalid/releases/download/v0.0.0/mercury-macos-aarch64"
   },
   "sha256": {
     "linux-x86_64": "0000000000000000000000000000000000000000000000000000000000000000",
     "linux-aarch64": "0000000000000000000000000000000000000000000000000000000000000000",
     "macos-x86_64": "0000000000000000000000000000000000000000000000000000000000000000",
-    "macos-aarch64": "0000000000000000000000000000000000000000000000000000000000000000",
-    "windows-x86_64": "0000000000000000000000000000000000000000000000000000000000000000"
+    "macos-aarch64": "0000000000000000000000000000000000000000000000000000000000000000"
   },
   "announcement": null,
   "releases": {
@@ -26,15 +24,13 @@
         "linux-x86_64": "https://example.invalid/releases/download/v0.0.0/mercury-linux-x86_64",
         "linux-aarch64": "https://example.invalid/releases/download/v0.0.0/mercury-linux-aarch64",
         "macos-x86_64": "https://example.invalid/releases/download/v0.0.0/mercury-macos-x86_64",
-        "macos-aarch64": "https://example.invalid/releases/download/v0.0.0/mercury-macos-aarch64",
-        "windows-x86_64": "https://example.invalid/releases/download/v0.0.0/mercury-windows-x86_64.zip"
+        "macos-aarch64": "https://example.invalid/releases/download/v0.0.0/mercury-macos-aarch64"
       },
       "sha256": {
         "linux-x86_64": "0000000000000000000000000000000000000000000000000000000000000000",
         "linux-aarch64": "0000000000000000000000000000000000000000000000000000000000000000",
         "macos-x86_64": "0000000000000000000000000000000000000000000000000000000000000000",
-        "macos-aarch64": "0000000000000000000000000000000000000000000000000000000000000000",
-        "windows-x86_64": "0000000000000000000000000000000000000000000000000000000000000000"
+        "macos-aarch64": "0000000000000000000000000000000000000000000000000000000000000000"
       }
     }
   }
