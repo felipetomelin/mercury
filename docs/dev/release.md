@@ -25,7 +25,7 @@ checkout). Nothing here publishes: the workflow only creates a **draft** release
 |---|---|
 | `mercury-<ver>-<key>.tar.gz` (mercury, LICENSE, NOTICE, THIRD-PARTY-NOTICES/) | Homebrew |
 | `mercury-<key>` raw binary | `mercury update` |
-| `felipetomelin-mercury[-<os>-<arch>]-<ver>.tgz` | npm |
+| `ftomelin-mercury[-<os>-<arch>]-<ver>.tgz` | npm |
 | `SHA256SUMS`, `latest.json`, `mercury.rb` | verification / updater / tap |
 
 `<key>` = `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, `macos-aarch64`
