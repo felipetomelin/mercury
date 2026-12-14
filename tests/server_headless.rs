@@ -737,3 +737,298 @@ fn no_hello_client_closed_within_five_seconds() {
 
     cleanup_spawned_mercury(spawned, base);
 }
+
+fn oversized_line_reply(
+    socket_path: &Path,
+    line_bytes: usize,
+    newline: bool,
+) -> (Option<String>, bool) {
+    let mut writer = UnixStream::connect(socket_path).expect("should connect to API socket");
+    let reader_stream = writer.try_clone().unwrap();
+    reader_stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let handle = thread::spawn(move || {
+        let chunk = vec![b'a'; 1024 * 1024];
+        let mut sent = 0usize;
+        let mut completed = true;
+        let prefix = br#"{"id":"big","method":"ping","params":{"pad":""#;
+        if writer.write_all(prefix).is_err() {
+            return false;
+        }
+        while sent < line_bytes {
+            let take = chunk.len().min(line_bytes - sent);
+            if writer.write_all(&chunk[..take]).is_err() {
+                completed = false;
+                break;
+            }
+            sent += take;
+        }
+        if completed && newline {
+            completed = writer.write_all(b"\"}}\n").is_ok();
+        }
+        completed
+    });
+    let mut raw = String::new();
+    let got = BufReader::new(reader_stream).read_line(&mut raw);
+    let completed = handle.join().unwrap();
+    (got.ok().filter(|n| *n > 0).map(|_| raw), completed)
+}
+
+#[test]
+fn oversized_request_line_gets_a_structured_error_and_the_server_survives() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let api_socket = runtime_dir.join("mercury.sock");
+    let spawned = spawn_server(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &runtime_dir.join("client.sock"),
+    );
+    wait_for_socket(&api_socket, Duration::from_secs(10));
+
+    // Just above the 24 MiB cap, with a terminating newline: the client can
+    // finish writing and must read the stable error, not a bare close.
+    let (reply, completed) = oversized_line_reply(&api_socket, 25 * 1024 * 1024, true);
+    let reply = reply.expect("server must answer an oversized line before closing");
+    let value: Value = serde_json::from_str(&reply).unwrap();
+    assert_eq!(value["error"]["code"], "request_too_large", "{reply}");
+    assert!(value["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("too large"));
+    assert!(completed, "bounded drain must let a 25 MiB writer finish");
+
+    // A far larger endless line is also answered, then dropped after the drain cap.
+    let (reply, _) = oversized_line_reply(&api_socket, 120 * 1024 * 1024, false);
+    let value: Value = serde_json::from_str(&reply.expect("reply for endless line")).unwrap();
+    assert_eq!(value["error"]["code"], "request_too_large");
+
+    // Existing limits and old-style ordinary requests are unchanged.
+    let (reply, _) = oversized_line_reply(&api_socket, 2 * 1024 * 1024, true);
+    let value: Value = serde_json::from_str(&reply.unwrap()).unwrap();
+    assert_eq!(value["error"]["code"], "invalid_request");
+    assert!(ping_socket(&api_socket).contains("pong"));
+
+    cleanup_spawned_mercury(spawned, base);
+}
+
+fn cli_output(
+    config_home: &Path,
+    runtime_dir: &Path,
+    api_socket: &Path,
+    args: &[&str],
+) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_mercury"))
+        .args(args)
+        .env("XDG_CONFIG_HOME", config_home)
+        .env("XDG_RUNTIME_DIR", runtime_dir)
+        .env("XDG_DATA_HOME", runtime_dir.join("data"))
+        .env(
+            "CLAUDE_CONFIG_DIR",
+            config_home.join("test-agent-homes/claude"),
+        )
+        .env("CODEX_HOME", config_home.join("test-agent-homes/codex"))
+        .env("MERCURY_SOCKET_PATH", api_socket)
+        .env_remove("MERCURY_ENV")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn learn_cli_show_diff_text_undo_and_unknown_id_over_a_synthetic_ledger() {
+    let _lock = test_lock();
+    let logical_base = unique_test_dir();
+    let base = logical_base
+        .parent()
+        .unwrap()
+        .canonicalize()
+        .unwrap()
+        .join(logical_base.file_name().unwrap());
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let api_socket = runtime_dir.join("mercury.sock");
+    fs::create_dir_all(&base).unwrap();
+    let target = base.join("AGENTS.md");
+    let before = b"line-one\nsecret-before\n";
+    let after = b"line-one\nsecret-after\nextra\n";
+    fs::write(&target, before).unwrap();
+    let policy = Policy::new(vec![TargetPolicy {
+        id: "instructions".into(),
+        path: target.clone(),
+        kind: TargetKind::Instructions,
+        max_bytes: 1024,
+    }])
+    .unwrap();
+    let app_dir = if cfg!(debug_assertions) {
+        "mercury-dev"
+    } else {
+        "mercury"
+    };
+    let record = Changes::new(Storage::open(&config_home.join(app_dir).join("learn")).unwrap())
+        .apply(
+            &policy,
+            true,
+            Proposal {
+                target_id: "instructions".into(),
+                content: String::from_utf8(after.to_vec()).unwrap(),
+                reason: "private cli reason".into(),
+                source: "test/cli".into(),
+            },
+            &hash(before),
+        )
+        .unwrap();
+    let spawned = spawn_server(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &runtime_dir.join("client.sock"),
+    );
+    wait_for_socket(&api_socket, Duration::from_secs(10));
+
+    let show = cli_output(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &["learn", "show", &record.id],
+    );
+    assert!(show.status.success(), "{:?}", show.stderr);
+    let show_text = String::from_utf8(show.stdout).unwrap();
+    assert!(
+        show_text.contains(&record.id)
+            && show_text.contains("applied")
+            && show_text.contains("instructions")
+    );
+    assert!(show_text.contains("reason: [redacted]"));
+    let diff = cli_output(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &["learn", "diff", &record.id],
+    );
+    assert!(diff.status.success(), "{:?}", diff.stderr);
+    let diff_text = String::from_utf8(diff.stdout).unwrap();
+    assert!(
+        diff_text.contains("-1 +2 lines") && diff_text.contains("content redacted"),
+        "{diff_text}"
+    );
+    for text in [&show_text, &diff_text] {
+        assert!(!text.contains("secret-") && !text.contains("private cli reason"));
+        assert!(!text.contains(target.to_str().unwrap()));
+    }
+    let missing = cli_output(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &["learn", "show", "nonexist"],
+    );
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("invalid_learn_id"));
+
+    let undo = cli_output(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &["learn", "undo", &record.id],
+    );
+    assert!(undo.status.success(), "{:?}", undo.stderr);
+    assert!(String::from_utf8(undo.stdout).unwrap().contains("undone"));
+    assert_eq!(fs::read(&target).unwrap(), before);
+    let again = cli_output(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &["learn", "undo", &record.id],
+    );
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("learn_invalid_state"));
+
+    cleanup_spawned_mercury(spawned, base);
+}
+
+#[test]
+fn attention_cli_reports_fake_agent_states_in_text_and_json() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let api_socket = runtime_dir.join("mercury.sock");
+    let spawned = spawn_server(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &runtime_dir.join("client.sock"),
+    );
+    wait_for_socket(&api_socket, Duration::from_secs(10));
+    let (created, _) = learn_socket_request(
+        &api_socket,
+        "workspace.create",
+        json!({"cwd": base, "label": "att"}),
+    );
+    let pane = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let report = |state: &str, seq: u64| {
+        let (reply, _) = learn_socket_request(
+            &api_socket,
+            "pane.report_agent",
+            json!({"pane_id": pane, "source": "test", "agent": "pi", "state": state, "seq": seq}),
+        );
+        assert!(reply.get("error").is_none(), "{reply}");
+    };
+    let run = |args: &[&str]| {
+        let out = cli_output(&config_home, &runtime_dir, &api_socket, args);
+        assert!(out.status.success(), "{:?}", out.stderr);
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    // Working agents need no attention; blocked needs you; idle after work is unseen.
+    report("working", 1);
+    assert!(
+        run(&["attention", "--json"]).trim() == "[]" || {
+            let v: Value = serde_json::from_str(&run(&["attention", "--json"])).unwrap();
+            v.as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["pane_id"] != json!(pane) || e["attention"] != "needs_you")
+        }
+    );
+    report("blocked", 2);
+    let text = run(&["attention"]);
+    assert!(
+        text.contains(&pane) && text.contains("precisa de voc"),
+        "{text}"
+    );
+    let entries: Value = serde_json::from_str(&run(&["attention", "--json"])).unwrap();
+    let entry = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["pane_id"] == json!(pane))
+        .unwrap();
+    assert_eq!(entry["attention"], "needs_you");
+    report("working", 3);
+    report("idle", 4);
+    let entries: Value = serde_json::from_str(&run(&["attention", "--json"])).unwrap();
+    let entry = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["pane_id"] == json!(pane))
+        .unwrap();
+    assert_eq!(entry["attention"], "finished_unseen");
+    assert!(run(&["attention"]).contains("terminou"));
+    run(&["attention", "--mark-seen"]);
+    let entries: Value = serde_json::from_str(&run(&["attention", "--json"])).unwrap();
+    assert!(entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["pane_id"] != json!(pane)));
+
+    cleanup_spawned_mercury(spawned, base);
+}

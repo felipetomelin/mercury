@@ -15,6 +15,7 @@ mod agent_resume;
 mod agent_view_eval;
 mod api;
 mod app;
+mod attention;
 mod build_info;
 mod checksum;
 mod cli;
@@ -25,12 +26,16 @@ mod detect;
 mod events;
 use ghostty_vt as ghostty;
 mod handoff_runtime;
+mod ide;
 mod input;
 mod integration;
 mod ipc;
 mod kitty_graphics;
 mod layout;
 mod logging;
+#[cfg(target_os = "macos")]
+#[path = "voice/macos_capture.rs"]
+mod macos_capture;
 mod metadata_tokens;
 mod noninteractive_process;
 mod pane;
@@ -57,8 +62,18 @@ mod terminal_effects;
 mod terminal_modes;
 mod terminal_notify;
 mod terminal_theme;
+#[path = "voice/transcript_text.rs"]
+mod transcript_text;
 mod ui;
 mod update;
+#[path = "voice/dictation.rs"]
+mod voice_dictation;
+#[cfg(any(target_os = "macos", test))]
+#[path = "voice/engine.rs"]
+mod voice_engine;
+#[cfg(any(target_os = "macos", test))]
+#[path = "voice/local_dictation.rs"]
+mod voice_local_dictation;
 mod workspace;
 mod worktree;
 
@@ -218,6 +233,7 @@ const DEFAULT_CONFIG: &str = r##"# mercury configuration
 # resize_pane_right = ""  # optional, e.g. "ctrl+shift+alt+right"
 # toggle_sidebar = "prefix+b"
 # usage = "prefix+u"      # toggle the Usage view
+# dictate = "prefix+shift+v"  # start/stop dictation; needs [voice] enabled = true
 
 # Navigate-mode movement. These local shortcuts win while navigate mode is open.
 # They are independent from focus_pane_*. Do not include prefix+, esc, enter, tab, or 1..9 here.

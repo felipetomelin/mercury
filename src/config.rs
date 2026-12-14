@@ -1,5 +1,7 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 
+mod agent_profiles;
+mod attachments;
 mod io;
 mod keybinds;
 mod learn;
@@ -10,10 +12,13 @@ mod tab_bar;
 mod theme;
 mod theme_import;
 mod usage;
+mod voice;
 mod window_title;
 mod write;
 
 pub use self::{
+    agent_profiles::AgentProfile,
+    attachments::{AttachmentsConfig, PastePathConfig},
     io::{
         config_diagnostic_summary, config_dir, config_path, load_live_config,
         remove_keybinding_config_sections, remove_section_key, state_dir, upsert_section_bool,
@@ -40,6 +45,7 @@ pub use self::{
     tab_bar::TabBarRightEntryConfig,
     theme::{parse_color, CustomThemeColors, ModeThemeColors, ThemeConfig, THEME_NAMES},
     usage::UsageConfig,
+    voice::VoiceConfig,
     window_title::{WindowTitlePart, WindowTitleTemplate, WindowTitleToken},
 };
 

@@ -55,6 +55,8 @@ pub(crate) struct ClientShellConfig {
     /// for the context-fill toast (`endpoint_agent_state.rs`); budget
     /// evaluation itself is server-side (`src/app/usage.rs`).
     pub(super) usage: crate::config::UsageConfig,
+    /// `[voice]`: dictation is off unless explicitly enabled.
+    pub(super) voice: crate::config::VoiceConfig,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1000,6 +1002,7 @@ pub(super) struct ClientCopyModeState {
 }
 
 pub(crate) struct ClientShellState {
+    pub(super) voice_review: super::voice_review::VoiceReview,
     pub(super) machine_diagnostics: super::machine_diagnostics::MachineDiagnostics,
     pub(super) config: ClientShellConfig,
     pub(super) snapshot: Option<Box<ClientShellSnapshot>>,
@@ -1187,6 +1190,7 @@ impl ClientShellState {
                 width_px: 1,
                 height_px: 1,
             },
+            voice_review: super::voice_review::VoiceReview::default(),
             popup_terminal_id: None,
             sidebar_collapsed,
             sidebar_collapsed_manual: preferences.sidebar_collapsed.is_some(),

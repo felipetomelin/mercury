@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/mercury/hero.svg" alt="Mercury — Your coding agents. One terminal." width="100%" />
+  <img src="assets/mercury/hero.svg" alt="Mercury: Know which agent is waiting. Wordmark and m glyph on a dark graphite background." width="100%" />
 </p>
 
 <p align="center">
-  <strong>A terminal workspace for Codex and Claude Code.</strong><br />
-  Persistent sessions, account usage, guided scheduling, and local Markdown knowledge.
+  <strong>Know which agent is waiting.</strong><br />
+  A terminal workspace for Claude Code and Codex: persistent sessions, account usage, guided scheduling, and local Markdown knowledge.
 </p>
 
 <p align="center">
@@ -19,9 +19,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-a5f3d4?style=flat-square" alt="Apache 2.0 license" /></a>
 </p>
 
-Mercury brings the coding CLIs you already use into one persistent workspace.
-Keep terminals running when you detach, see the limits your accounts report,
-schedule repeatable work, and retrieve knowledge from your Markdown notes.
+Mercury is a terminal workspace for Claude Code and Codex. Sessions keep
+running when you detach. The sidebar sorts them by attention: the ones waiting
+on you first, the ones that finished and you have not opened next, the ones
+still working last. Usage, scheduling and local Markdown knowledge sit in the
+same window, and a local web IDE shows the same list.
 
 ## In the terminal
 

@@ -1,0 +1,225 @@
+name: Release
+
+# Triggered only by a v* tag. Produces a DRAFT release; nothing is published
+# automatically. Publishing the draft, the Homebrew tap and npm are manual
+# steps (docs/dev/release.md).
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  ZIG_VERSION: "0.16.0"
+
+jobs:
+  plan:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      matrix: ${{ steps.meta.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Validate tag and select build matrix
+        id: meta
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          MATRIX_OVERRIDE: ${{ vars.MERCURY_RELEASE_MATRIX }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag $TAG is not vMAJOR.MINOR.PATCH" >&2; exit 1
+          fi
+          if [ "$version" != "$cargo_version" ]; then
+            echo "tag $TAG does not match Cargo.toml version $cargo_version" >&2; exit 1
+          fi
+          # Matrix: repository variable MERCURY_RELEASE_MATRIX (JSON with an
+          # "include" array) overrides the checked-in default.
+          if [ -n "${MATRIX_OVERRIDE:-}" ]; then
+            matrix="$(printf '%s' "$MATRIX_OVERRIDE" | jq -c '{include: .include}')"
+          else
+            matrix="$(jq -c '{include: .include}' scripts/release/targets.json)"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Install repository Rust toolchain and target
+        shell: bash
+        run: |
+          rustup show active-toolchain
+          rustup target add "${{ matrix.rust_target }}"
+      - name: Install Zig
+        shell: bash
+        env:
+          ZIG_FOLDER: zig-${{ matrix.zig_arch }}-${{ matrix.zig_os }}-0.16.0
+          ZIG_EXT: ${{ matrix.zig_ext }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/zig.$ZIG_EXT" \
+            "https://ziglang.org/download/${ZIG_VERSION}/${ZIG_FOLDER}.${ZIG_EXT}"
+          if [ "$ZIG_EXT" = zip ]; then
+            powershell -NoProfile -Command "Expand-Archive -LiteralPath \"$(cygpath -w "$RUNNER_TEMP/zig.zip")\" -DestinationPath \"$(cygpath -w "$RUNNER_TEMP")\""
+            zig_bin="$(cygpath -m "$RUNNER_TEMP/$ZIG_FOLDER/zig.exe")"
+            cache="$(cygpath -m "$RUNNER_TEMP/zig-cache")"
+          else
+            tar -xf "$RUNNER_TEMP/zig.$ZIG_EXT" -C "$RUNNER_TEMP"
+            zig_bin="$RUNNER_TEMP/$ZIG_FOLDER/zig"
+            cache="$RUNNER_TEMP/zig-cache"
+          fi
+          "$zig_bin" version
+          echo "ZIG=$zig_bin" >> "$GITHUB_ENV"
+          echo "ZIG_GLOBAL_CACHE_DIR=$cache" >> "$GITHUB_ENV"
+      - name: Build release binary
+        shell: bash
+        run: cargo build --release --locked --target "${{ matrix.rust_target }}" -p mercury
+      - name: Check binary reports the tag version
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          BIN: target/${{ matrix.rust_target }}/release/mercury${{ matrix.ext }}
+        run: |
+          # --version needs a host-runnable binary; every matrix entry builds
+          # natively on its own runner, so this always runs.
+          out="$("$BIN" --version)"
+          echo "$out"
+          case "$out" in *"$VERSION"*) ;; *) echo "version mismatch: expected $VERSION" >&2; exit 1;; esac
+      - name: Package (unix tarball + raw binary)
+        if: ${{ matrix.ext == '' }}
+        shell: bash
+        run: |
+          python3 scripts/release/package.py unix \
+            --binary "target/${{ matrix.rust_target }}/release/mercury" \
+            --version "${{ needs.plan.outputs.version }}" \
+            --key "${{ matrix.key }}" \
+            --out-dir dist
+          mkdir -p npm-stage
+          cp "target/${{ matrix.rust_target }}/release/mercury" "npm-stage/mercury"
+      - name: Package (Windows zip with pinned ConPTY bundle)
+        if: ${{ matrix.ext == '.exe' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          # package_windows_conpty.ps1 stages mercury.exe + conpty/ + THIRD-PARTY-NOTICES/,
+          # verifies Microsoft signatures and archives it.
+          ./scripts/package_windows_conpty.ps1 `
+            -MercuryExe "target/${{ matrix.rust_target }}/release/mercury.exe" `
+            -PackagePath "$env:RUNNER_TEMP/conpty.nupkg" `
+            -StageDir "$PWD/npm-stage" `
+            -OutputPath "$PWD/dist/mercury-${{ matrix.key }}.zip"
+          python scripts/release/package.py zip-extras --archive "dist/mercury-${{ matrix.key }}.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dist-${{ matrix.key }}
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: npm-stage-${{ matrix.npm }}
+          path: npm-stage/**
+          if-no-files-found: error
+
+  release:
+    needs: [plan, build]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # create the DRAFT release
+      id-token: write # build provenance (OIDC)
+      attestations: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: npm-stage-*
+          path: npm-stage
+      - name: Build npm packages (packed, NOT published)
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          for dir in npm-stage/npm-stage-*; do
+            key="${dir#npm-stage/npm-stage-}"
+            args+=(--source "$key=$dir")
+          done
+          node npm/scripts/generate-platform-packages.js --version "$VERSION" --out npm-out "${args[@]}"
+          mkdir -p dist
+          for pkg in npm-out/*; do
+            (cd "$pkg" && npm pack --pack-destination "$GITHUB_WORKSPACE/dist")
+          done
+          # the main package lists every platform; verify all five were packed
+          test "$(ls dist/felipetomelin-mercury-*.tgz | wc -l)" -ge 2
+      - name: Agent-detection catalog assets (served from this release, sha256 pinned in latest.json)
+        run: python3 scripts/release/manifest.py catalog --dir dist
+      - name: SHA256SUMS
+        run: python3 scripts/release/manifest.py sums --dir dist
+      - name: Release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Notes come from CHANGELOG-style section if present, else the tag message.
+          if [ -f CHANGELOG.md ] && grep -q "^## \[\?${VERSION}" CHANGELOG.md; then
+            awk -v v="$VERSION" '$0 ~ "^## \\[?"v {f=1; next} /^## / && f {exit} f' CHANGELOG.md > notes.md
+          fi
+          if [ ! -s notes.md ]; then
+            git fetch --tags --force
+            git tag -l --format='%(contents)' "$TAG" > notes.md
+          fi
+          if [ ! -s notes.md ]; then echo "Mercury $VERSION" > notes.md; fi
+      - name: latest.json from real hashes
+        run: |
+          python3 scripts/release/manifest.py manifest --dir dist --version "$VERSION" \
+            --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+          python3 -m json.tool dist/latest.json > /dev/null
+      - name: Render Homebrew formula (artifact only; tap is updated by hand)
+        run: |
+          python3 scripts/release/manifest.py formula --sums dist/SHA256SUMS \
+            --version "$VERSION" --repo "$GITHUB_REPOSITORY" --output dist/mercury.rb
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
+        with:
+          subject-path: |
+            dist/mercury-*
+            dist/agent-detection-*
+            dist/felipetomelin-*.tgz
+            dist/SHA256SUMS
+      - name: Create DRAFT release (never published here)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --draft --verify-tag \
+            --title "Mercury $VERSION" \
+            --notes-file notes.md

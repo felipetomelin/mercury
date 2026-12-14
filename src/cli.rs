@@ -24,9 +24,11 @@ macro_rules! println {
 
 mod agent;
 mod api;
+mod attention;
 mod completion;
 mod cron;
 mod history;
+mod ide;
 mod integration;
 mod knowledge;
 mod learn;
@@ -35,6 +37,7 @@ mod notification;
 mod pane;
 mod plugin;
 mod protocol_guard;
+mod queue;
 mod route;
 mod runtime;
 mod server;
@@ -117,11 +120,14 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
             exit_code
         }
         "api" => api::run_api_command(&args[2..])?,
+        "attention" => attention::run_attention_command(&args[2..])?,
+        "ide" => ide::run_ide_command(&args[2..])?,
         "status" => status::run_status_command(&args[2..])?,
         "statusline" => statusline::run_statusline_command(&args[2..])?,
         "completion" | "completions" => completion::run_completion_command(&args[2..])?,
         "config" => run_config_command(&args[2..])?,
         "cron" => cron::run_cron_command(&args[2..])?,
+        "queue" => queue::run(&args[2..])?,
         "history" => history::run_history_command(&args[2..])?,
         "knowledge" => knowledge::run(&args[2..], false)?,
         "context" => knowledge::run(&args[2..], true)?,

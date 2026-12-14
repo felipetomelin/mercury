@@ -356,6 +356,34 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_json_defaults_missing_pane_terminal_id_for_older_servers() {
+        let mut with_pane = snapshot();
+        with_pane.panes.push(crate::protocol::ClientShellPane {
+            pane_id: "w1:p1".into(),
+            workspace_id: "w1".into(),
+            tab_id: "w1:t1".into(),
+            label: None,
+            cwd: None,
+            foreground_cwd: None,
+            focused: true,
+            right_click_passthrough: false,
+            terminal_id: Some("term_1".into()),
+        });
+        let mut json = match snapshot_message(&with_pane).unwrap() {
+            ServerMessage::EndpointControl { data, .. } => {
+                serde_json::from_str::<serde_json::Value>(&data).unwrap()
+            }
+            _ => unreachable!(),
+        };
+        let panes = json["panes"].as_array_mut().unwrap();
+        assert_eq!(panes[0]["terminal_id"], "term_1");
+        panes[0].as_object_mut().unwrap().remove("terminal_id");
+        let decoded: ClientShellSnapshot = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded.panes.len(), 1);
+        assert_eq!(decoded.panes[0].terminal_id, None);
+    }
+
+    #[test]
     fn snapshot_json_tolerates_future_fields_and_command_actions() {
         let mut snapshot = match snapshot_message(&snapshot()).unwrap() {
             ServerMessage::EndpointControl { data, .. } => {

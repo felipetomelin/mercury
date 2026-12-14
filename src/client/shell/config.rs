@@ -160,6 +160,7 @@ impl ClientShellConfig {
             startup_config_diagnostic: None,
             startup_onboarding: false,
             usage: config.usage.clone(),
+            voice: config.voice.clone(),
         }
     }
 
@@ -309,6 +310,10 @@ impl ClientShellConfig {
                         .map(|diagnostic| format!("{diagnostic}; kept current keybinds")),
                 ),
             }
+        }
+
+        if !invalid_section("voice") {
+            self.voice = config.voice.clone();
         }
 
         if !invalid_section("ui") {

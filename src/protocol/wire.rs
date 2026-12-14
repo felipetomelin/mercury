@@ -1212,6 +1212,10 @@ pub struct ClientShellPane {
     pub foreground_cwd: Option<String>,
     pub focused: bool,
     pub right_click_passthrough: bool,
+    /// Stable terminal identity behind this pane, used to pin a dictation
+    /// draft to its terminal. Absent from older endpoints.
+    #[serde(default)]
+    pub terminal_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3028,6 +3032,7 @@ mod tests {
                 foreground_cwd: Some("/repo".into()),
                 focused: true,
                 right_click_passthrough: false,
+                terminal_id: None,
             }],
             agents: Vec::new(),
             commands: vec![ClientShellCommand {

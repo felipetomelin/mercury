@@ -1341,6 +1341,7 @@
         "AgentStartParams": {
           "properties": {
             "args": {
+              "description": "Agent argv, or exactly [\"--mercury-profile\", \"NAME\"] for a server-configured launch preset.",
               "items": {
                 "type": "string"
               },
@@ -1693,6 +1694,68 @@
           "required": [
             "target"
           ],
+          "type": "object"
+        },
+        "AttachmentStageParams": {
+          "additionalProperties": false,
+          "description": "`attachment.stage`: stages one image of a message in the private staging\ndirectory shared with clipboard-image paste (24 h retention) and returns the\ntext to paste into the agent prompt.\n\nLimits: 16 MiB per image, 20 attachments per `message_id`. The type is\ndetected from the bytes; `name` only seeds a sanitized file name.",
+          "properties": {
+            "agent": {
+              "description": "Agent name selecting the `[attachments.agents.<name>]` paste options.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "data_base64": {
+              "description": "Standard base64 of the file bytes.",
+              "type": "string"
+            },
+            "message_id": {
+              "description": "Groups attachments of one message (the 20-file limit applies per id).\nASCII letters, digits and `_`, at most 64 characters.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Client-side file name, used only as a hint for the staged file name.",
+              "type": "string"
+            },
+            "workspace_id": {
+              "description": "Workspace whose root the pasted path is made relative to. When absent\nthe path is pasted absolute.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "message_id",
+            "name",
+            "data_base64"
+          ],
+          "type": "object"
+        },
+        "AttentionMarkSeenParams": {
+          "description": "`attention.mark_seen`: marks the current completions as seen in the server's\nin-memory \"seen\" store. Exactly one of `pane_id` or `all = true`.",
+          "properties": {
+            "all": {
+              "type": "boolean"
+            },
+            "completion_seq": {
+              "description": "Acknowledge only the completion actually displayed, not a newer one.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           "type": "object"
         },
         "CatchUp": {
@@ -4349,6 +4412,65 @@
           ],
           "type": "object"
         },
+        "QueueCancelParams": {
+          "properties": {
+            "item_id": {
+              "type": "string"
+            },
+            "queue_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "queue_id",
+            "item_id"
+          ],
+          "type": "object"
+        },
+        "QueueEnqueueParams": {
+          "properties": {
+            "expected_terminal_id": {
+              "description": "Reject enqueue if the displayed pane now owns another terminal.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "text"
+          ],
+          "type": "object"
+        },
+        "QueueListParams": {
+          "properties": {
+            "queue_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "QueueTarget": {
+          "properties": {
+            "queue_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "queue_id"
+          ],
+          "type": "object"
+        },
         "ReadFormat": {
           "enum": [
             "text",
@@ -5494,6 +5616,38 @@
         {
           "properties": {
             "method": {
+              "const": "attention.get",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "attention.mark_seen",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AttentionMarkSeenParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "workspace.create",
               "type": "string"
             },
@@ -5803,6 +5957,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/TabTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "attachment.stage",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AttachmentStageParams"
             }
           },
           "required": [
@@ -6758,6 +6928,22 @@
         {
           "properties": {
             "method": {
+              "const": "usage.snapshot",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "route.preview",
               "type": "string"
             },
@@ -6811,6 +6997,86 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/HistoryResolveParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "queue.enqueue",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/QueueEnqueueParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "queue.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/QueueListParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "queue.pause",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/QueueTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "queue.resume",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/QueueTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "queue.cancel",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/QueueCancelParams"
             }
           },
           "required": [
@@ -7745,6 +8011,111 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "AttachmentInfo": {
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "file_name": {
+              "type": "string"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "paste_text": {
+              "description": "Exactly what to insert into the prompt, formatted per `[attachments]`.",
+              "type": "string"
+            },
+            "path": {
+              "description": "Absolute path of the staged file.",
+              "type": "string"
+            },
+            "staged_in_message": {
+              "description": "Attachments of this message staged so far, including this one.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "path",
+            "file_name",
+            "media_type",
+            "bytes",
+            "staged_in_message",
+            "paste_text"
+          ],
+          "type": "object"
+        },
+        "Attention": {
+          "description": "Ordenado do mais para o menos urgente (`Ord` segue a ordem das variantes).",
+          "oneOf": [
+            {
+              "const": "needs_you",
+              "description": "Precisa de você: agente bloqueado.",
+              "type": "string"
+            },
+            {
+              "const": "finished_unseen",
+              "description": "Terminou e ainda não foi visto.",
+              "type": "string"
+            },
+            {
+              "const": "working",
+              "description": "Trabalhando sozinho.",
+              "type": "string"
+            }
+          ]
+        },
+        "AttentionEntry": {
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "attention": {
+              "$ref": "#/schemas/success_response/$defs/Attention"
+            },
+            "completion_seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "tab_id": {
+              "type": "string"
+            },
+            "terminal_id": {
+              "type": "string"
+            },
+            "workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "attention",
+            "pane_id",
+            "terminal_id",
+            "workspace_id",
+            "tab_id"
+          ],
+          "type": "object"
         },
         "CatchUp": {
           "enum": [
@@ -9544,6 +9915,41 @@
           ],
           "type": "string"
         },
+        "MessageInfo": {
+          "properties": {
+            "created_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/schemas/success_response/$defs/MessageState"
+            },
+            "text": {
+              "description": "Cleared after a submission attempt or terminal state.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "text",
+            "created_at_ms",
+            "state"
+          ],
+          "type": "object"
+        },
+        "MessageState": {
+          "enum": [
+            "queued",
+            "sending",
+            "sent",
+            "cancelled",
+            "failed"
+          ],
+          "type": "string"
+        },
         "NotificationShowReason": {
           "enum": [
             "shown",
@@ -10919,6 +11325,36 @@
             }
           ]
         },
+        "QueueInfo": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/MessageInfo"
+              },
+              "type": "array"
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "paused": {
+              "type": "boolean"
+            },
+            "terminal_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "pane_id",
+            "terminal_id",
+            "paused",
+            "items"
+          ],
+          "type": "object"
+        },
         "ReadFormat": {
           "enum": [
             "text",
@@ -11283,6 +11719,25 @@
             },
             {
               "properties": {
+                "queues": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/QueueInfo"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "queue_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "queues"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "job": {
                   "$ref": "#/schemas/success_response/$defs/CronJobInfo"
                 },
@@ -11447,6 +11902,57 @@
               "required": [
                 "type",
                 "route"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "attachment": {
+                  "$ref": "#/schemas/success_response/$defs/AttachmentInfo"
+                },
+                "type": {
+                  "const": "attachment_staged",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "attachment"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "usage_snapshot",
+                  "type": "string"
+                },
+                "usage": {
+                  "$ref": "#/schemas/success_response/$defs/UsageSnapshotInfo"
+                }
+              },
+              "required": [
+                "type",
+                "usage"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "entries": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/AttentionEntry"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "attention_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "entries"
               ],
               "type": "object"
             },
@@ -12749,6 +13255,272 @@
             "focused",
             "pane_count",
             "agent_status"
+          ],
+          "type": "object"
+        },
+        "UsageActivityInfo": {
+          "properties": {
+            "cache_read_today": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cost_microusd_today": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "daily_tokens": {
+              "description": "Seven UTC days, oldest first. Local logs, not account quota.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "input_today": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tokens_today": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "tokens_today",
+            "cache_read_today",
+            "input_today",
+            "daily_tokens"
+          ],
+          "type": "object"
+        },
+        "UsageBudgetInfo": {
+          "properties": {
+            "level": {
+              "description": "`ok`, `warn`, `exceeded` or `unavailable`.",
+              "type": "string"
+            },
+            "limit_scaled": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "partial": {
+              "type": "boolean"
+            },
+            "resets_at_unix_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "scope": {
+              "type": "string"
+            },
+            "unit": {
+              "description": "`usd`, `tokens` or `percent`.",
+              "type": "string"
+            },
+            "used_permille": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "used_scaled": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "scope",
+            "level",
+            "unit",
+            "used_scaled",
+            "limit_scaled",
+            "partial"
+          ],
+          "type": "object"
+        },
+        "UsageCreditsInfo": {
+          "properties": {
+            "balance": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "has_credits": {
+              "type": "boolean"
+            },
+            "unlimited": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "has_credits",
+            "unlimited"
+          ],
+          "type": "object"
+        },
+        "UsageLimitInfo": {
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "resets_at_unix_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "used_permille": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "window_minutes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "key",
+            "used_permille"
+          ],
+          "type": "object"
+        },
+        "UsageProviderInfo": {
+          "properties": {
+            "age_ms": {
+              "description": "Age of the reading at `generated_at_unix_ms`; absent without a reading.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "available": {
+              "description": "`false` when the provider reports no quota; `limits` is then empty and\n`unavailable_reason` explains why instead of inventing a number.",
+              "type": "boolean"
+            },
+            "credits": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/UsageCreditsInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "detail": {
+              "type": "string"
+            },
+            "limits": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/UsageLimitInfo"
+              },
+              "type": "array"
+            },
+            "observed_at_unix_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "plan_type": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "provider": {
+              "type": "string"
+            },
+            "status": {
+              "description": "Source status as shown in the TUI (`atualizado`, `desatualizado`,\n`indisponível`, `consultando`).",
+              "type": "string"
+            },
+            "unavailable_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "provider",
+            "status",
+            "detail",
+            "available",
+            "limits"
+          ],
+          "type": "object"
+        },
+        "UsageSnapshotInfo": {
+          "description": "`usage.snapshot` result: read-only view of what the Usage tab shows.\nProjected from the same in-memory model as the TUI\n(`App::usage_summary_wire`); nothing here triggers a provider query.",
+          "properties": {
+            "activity": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/UsageActivityInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "budgets": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/UsageBudgetInfo"
+              },
+              "type": "array"
+            },
+            "enabled": {
+              "description": "`false` when `[usage].enabled` is off: no providers are reported.",
+              "type": "boolean"
+            },
+            "generated_at_unix_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "providers": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/UsageProviderInfo"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "enabled",
+            "generated_at_unix_ms",
+            "providers",
+            "budgets"
           ],
           "type": "object"
         },

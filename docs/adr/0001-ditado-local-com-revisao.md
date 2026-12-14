@@ -1,0 +1,11 @@
+# Ditado local com revisão antes do envio
+
+O Mercury transcreve o áudio no dispositivo que o capturou, sem enviar a gravação a serviços externos. Encerrado o ditado, inclusive em caso de cancelamento ou falha, a gravação não é conservada; só o texto explicitamente enviado pode seguir para o agente. Aceitamos o custo de qualificar a transcrição em cada plataforma para preservar essa privacidade sem depender de um serviço de voz.
+
+Na TUI e na IDE, o resultado é um rascunho editável, nunca um envio automático. O destino é fixado no início do ditado: trocar o foco não redireciona o texto, e, se o destino desaparecer, o rascunho fica recuperável sem envio. A transcrição é acrescentada ao final do rascunho, sem sobrescrever texto preexistente ou digitado durante a gravação.
+
+A gravação tem início e parada explícitos (atalho na TUI, botão na IDE), indicador de microfone ativo e cancelamento separado, que deixa o rascunho anterior intacto. Não há escuta contínua. O modelo acompanha o instalador; nenhum download deve ser necessário no primeiro ditado. Em troca, o pacote fica maior e permite começar a ditar offline. A primeira versão inclui um único modelo redistribuível: o menor que passar no teste offline com prompts de programação em PT-BR, incluindo termos em inglês, comandos e nomes de arquivos. A primeira validação é em PT-BR na TUI do macOS; Linux e Windows são requisitos da entrega pública.
+
+O ditado e a primeira IDE atendem somente workspaces locais. O acesso SSH já existente no CLI fica inalterado, sem oferecer ditado nessa modalidade. Na primeira versão da TUI, **Copiar rascunho** é uma ação explícita; o usuário escolhe onde colar e enviar. O Mercury não cola na PTY nem simula Enter. O envio direto fica reservado a sessões cuja identidade o Mercury consiga validar no momento da entrega. A garantia de operação offline se aplica à captura e à transcrição, não ao agente.
+
+O modelo da primeira versão só é fixado depois de duas melhorias medidas na triagem: prompt inicial com vocabulário do projeto e conversão de símbolos falados ("barra", "ponto"); só então se testa um modelo maior. A decisão final exige 20 a 30 frases gravadas por voz humana, porque a triagem sintética preservou apenas 15% dos literais com o small-q5_1.

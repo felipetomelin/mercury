@@ -11,6 +11,26 @@ use mercury_learn::transcript::{Message, Provider, Role, Transcript};
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
+// Each test writes an executable script and then spawns it. A fork in another
+// test thread between the write and the close of that descriptor leaves the
+// child holding it, and exec then fails with ETXTBSY on Linux. The fork happens
+// inside the reviewer, so only running the tests one at a time closes the
+// window. Held once per test, never inside Fixture (a test may build several).
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Runs an async test body on its own runtime while holding the serial lock.
+/// The lock lives outside the runtime, so no guard is held across an await.
+fn serial_block_on<F: std::future::Future>(body: F) -> F::Output {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(body)
+}
+
 struct Fixture {
     root: PathBuf,
     script: PathBuf,
@@ -96,84 +116,95 @@ fn printing_script(json: &str) -> String {
     )
 }
 
-#[tokio::test]
-async fn reviewer_returns_structured_proposal_with_trusted_source() {
-    let fixture = Fixture::new(&format!(
-        "printf '%s\\n' \"$@\" > args\nIFS= read -r input\nprintf '%s' \"$input\" > input\n{}",
-        printing_script(&response("After", 0.03))
-    ));
-    let result = fixture
-        .reviewer()
-        .review(&transcript("Please remember this"), &targets())
-        .await
-        .unwrap();
+#[test]
+fn reviewer_returns_structured_proposal_with_trusted_source() {
+    serial_block_on(async {
+        let fixture = Fixture::new(&format!(
+            "printf '%s\\n' \"$@\" > args\nIFS= read -r input\nprintf '%s' \"$input\" > input\n{}",
+            printing_script(&response("After", 0.03))
+        ));
+        let result = fixture
+            .reviewer()
+            .review(&transcript("Please remember this"), &targets())
+            .await
+            .unwrap();
 
-    assert_eq!(result.proposals.len(), 1);
-    assert_eq!(result.proposals[0].source, "codex/session-1");
-    assert_eq!(result.proposals[0].content, "After");
-    assert_eq!(result.observed_cost_usd, Some(0.03));
-    let args = fs::read_to_string(fixture.root.join("args")).unwrap();
-    assert!(args.contains("--restricted\n"));
-    assert!(args.contains("--strict-mcp-config\n"));
-    assert!(args.contains("--json-schema\n"));
-    assert!(!args.contains("Please remember this"));
-    let input = fs::read_to_string(fixture.root.join("input")).unwrap();
-    assert!(input.contains("Please remember this"));
-    assert!(input.contains("instructions"));
-    assert!(!input.contains(fixture.root.to_str().unwrap()));
+        assert_eq!(result.proposals.len(), 1);
+        assert_eq!(result.proposals[0].source, "codex/session-1");
+        assert_eq!(result.proposals[0].content, "After");
+        assert_eq!(result.observed_cost_usd, Some(0.03));
+        let args = fs::read_to_string(fixture.root.join("args")).unwrap();
+        assert!(args.contains("--restricted\n"));
+        assert!(args.contains("--strict-mcp-config\n"));
+        assert!(args.contains("--json-schema\n"));
+        assert!(!args.contains("Please remember this"));
+        let input = fs::read_to_string(fixture.root.join("input")).unwrap();
+        assert!(input.contains("Please remember this"));
+        assert!(input.contains("instructions"));
+        assert!(!input.contains(fixture.root.to_str().unwrap()));
+    });
 }
 
-#[tokio::test]
-async fn reviewer_rejects_response_over_reported_budget() {
-    let fixture = Fixture::new(&printing_script(&response("After", 0.11)));
-    let error = fixture
-        .reviewer()
-        .review(&transcript("Hello"), &targets())
-        .await
-        .unwrap_err();
-    assert!(matches!(error, ReviewError::OverBudget), "{error:?}");
+#[test]
+fn reviewer_rejects_response_over_reported_budget() {
+    serial_block_on(async {
+        let fixture = Fixture::new(&printing_script(&response("After", 0.11)));
+        let error = fixture
+            .reviewer()
+            .review(&transcript("Hello"), &targets())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ReviewError::OverBudget), "{error:?}");
+    });
 }
 
-#[tokio::test]
-async fn reviewer_rejects_unknown_target_and_sensitive_input() {
-    let invalid = response("After", 0.01).replace("instructions", "arbitrary-file");
-    let fixture = Fixture::new(&printing_script(&invalid));
-    let error = fixture
-        .reviewer()
-        .review(&transcript("Hello"), &targets())
-        .await
-        .unwrap_err();
-    assert!(matches!(error, ReviewError::InvalidResponse), "{error:?}");
+#[test]
+fn reviewer_rejects_unknown_target_and_sensitive_input() {
+    serial_block_on(async {
+        let invalid = response("After", 0.01).replace("instructions", "arbitrary-file");
+        let fixture = Fixture::new(&printing_script(&invalid));
+        let error = fixture
+            .reviewer()
+            .review(&transcript("Hello"), &targets())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ReviewError::InvalidResponse), "{error:?}");
 
-    let error = fixture
-        .reviewer()
-        .review(&transcript("sk-ant-fake"), &targets())
-        .await
-        .unwrap_err();
-    assert!(matches!(error, ReviewError::SensitiveInput));
+        let error = fixture
+            .reviewer()
+            .review(&transcript("sk-ant-fake"), &targets())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ReviewError::SensitiveInput));
+    });
 }
 
-#[tokio::test]
-async fn reviewer_bounds_stdout_and_timeout() {
-    let loud = Fixture::new("cat >/dev/null\nhead -c 10000 /dev/zero");
-    let error = loud
-        .reviewer()
-        .review(&transcript("Hello"), &targets())
-        .await
-        .unwrap_err();
-    assert!(matches!(error, ReviewError::OutputTooLarge), "{error:?}");
+#[test]
+fn reviewer_bounds_stdout_and_timeout() {
+    serial_block_on(async {
+        let loud = Fixture::new("cat >/dev/null\nhead -c 10000 /dev/zero");
+        let error = loud
+            .reviewer()
+            .review(&transcript("Hello"), &targets())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ReviewError::OutputTooLarge), "{error:?}");
 
-    let slow = Fixture::new("sleep 5");
-    let error = slow
-        .reviewer()
-        .review(&transcript("Hello"), &targets())
-        .await
-        .unwrap_err();
-    assert!(matches!(error, ReviewError::Timeout));
+        let slow = Fixture::new("sleep 5");
+        let error = slow
+            .reviewer()
+            .review(&transcript("Hello"), &targets())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ReviewError::Timeout));
+    });
 }
 
 #[test]
 fn reviewer_refuses_symlinked_workdir() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let fixture = Fixture::new(":");
     let link = fixture.root.with_extension("link");
     std::os::unix::fs::symlink(&fixture.root, &link).unwrap();

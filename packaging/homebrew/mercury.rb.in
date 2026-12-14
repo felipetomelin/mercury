@@ -1,0 +1,48 @@
+# Template: rendered by scripts/release/manifest.py formula from SHA256SUMS.
+# Goes in the tap repo felipetomelin/homebrew-mercury as Formula/mercury.rb
+# (public name: felipetomelin/mercury/mercury). Binary formula, no build deps.
+class Mercury < Formula
+  desc "Terminal controller for AI coding agents (Claude Code + Codex CLI)"
+  homepage "https://github.com/@REPO@"
+  version "@VERSION@"
+  license "@LICENSE@"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/mercury-@VERSION@-macos-aarch64.tar.gz"
+      sha256 "@SHA256_MACOS_AARCH64@"
+    end
+    on_intel do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/mercury-@VERSION@-macos-x86_64.tar.gz"
+      sha256 "@SHA256_MACOS_X86_64@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/mercury-@VERSION@-linux-aarch64.tar.gz"
+      sha256 "@SHA256_LINUX_AARCH64@"
+    end
+    on_intel do
+      url "https://github.com/@REPO@/releases/download/v@VERSION@/mercury-@VERSION@-linux-x86_64.tar.gz"
+      sha256 "@SHA256_LINUX_X86_64@"
+    end
+  end
+
+  def install
+    bin.install "mercury"
+    doc.install "LICENSE", "NOTICE"
+    doc.install "THIRD-PARTY-NOTICES"
+  end
+
+  def caveats
+    <<~EOS
+      Mercury installed through Homebrew does not self-update.
+      Use: brew update && brew upgrade felipetomelin/mercury/mercury
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/mercury --version")
+  end
+end
