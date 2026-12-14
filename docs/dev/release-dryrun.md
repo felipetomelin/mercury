@@ -12,7 +12,7 @@ Scratch dirs and `target/` were deleted at the end.
 | Releases and tags in that repo | None yet (`[]`), so `releases/latest/download/...` returns 404 until the first release | `/releases`, `/tags` |
 | Tap `felipetomelin/homebrew-mercury` | Does not exist (404) | `api.github.com/repos/felipetomelin/homebrew-mercury` |
 | npm `mercury` | Taken by another maintainer (14.2.0), as ADR 0004 says | `npm view mercury` |
-| npm `@felipetomelin/mercury` and the 5 `-darwin-arm64/-darwin-x64/-linux-arm64/-linux-x64/-win32-x64` packages | All free (E404) | `npm view <name>` |
+| npm `@felipetomelin/mercury` and the 4 `-darwin-arm64/-darwin-x64/-linux-arm64/-linux-x64` platform packages | All free (E404). `-win32-x64` is no longer planned | `npm view <name>` |
 | npm org/scope `@felipetomelin` | Not confirmed. Registry returns 404 for the org and the website blocks anonymous requests (403). Free names do not prove the scope exists or is owned | curl |
 | Homebrew core `mercury` | Taken (Mercury language, 22.01.9), so the tap-qualified name is required | `brew info mercury` |
 | Domain | Code points only to GitHub Releases. `mercury.dev` appears only in comments, docs and negative asserts in tests. `mercury.ftomelin.dev` is documented as a future optional alias, no DNS created | `grep -rIn mercury.dev` |
@@ -53,7 +53,7 @@ Releases feed, no third party domain).
    `sha256: None`), now passes. `release_info_from_preview_manifest` rejects it.
 2. `download_update` skipped verification when `release.sha256` was `None`.
    Test `download_refuses_release_without_checksum` failed, now passes: the
-   function refuses before any network or disk access. The Windows path already
+   function refuses before any network or disk access. The Windows updater path (kept in the code, not published) already
    required a checksum.
 
 Both are inactive in the current build (fetchers are disabled) and matter once
@@ -61,8 +61,8 @@ the feed is enabled.
 
 ## Not done or not covered
 
-- Only macOS arm64 was built. Linux, macOS Intel and Windows were not.
-- The workflow has not run on GitHub (runner labels, Windows packaging).
+- Only macOS arm64 was built. Linux and macOS Intel were not. Windows is not part of the release (ADR 0004).
+- The workflow has not run on GitHub (runner labels).
 - Homebrew `audit` and `brew install`/`brew test` of the formula.
 - npm scope ownership, `npm publish`, install from the registry.
 - Enabling `fetch_update_manifest` against GitHub (separate change), so the
@@ -75,7 +75,7 @@ the feed is enabled.
    (copied from the `mercury.rb` asset of the published draft release).
 2. Create the npm organization `felipetomelin` (or confirm the user scope owns
    `@felipetomelin`), enable 2FA, and decide how to publish (token with
-   publish rights for the 6 packages, or trusted publishing).
+   publish rights for the 5 packages, or trusted publishing).
 3. After step 1, run `brew audit --strict --formula felipetomelin/mercury/mercury`
    and `brew test` against the real tap, on macOS arm64 and Intel.
 4. Repo settings: Actions enabled, allow `contents: write`, `id-token` and
@@ -83,8 +83,8 @@ the feed is enabled.
 5. Apple Developer ID certificate, then sign (`codesign --options runtime`),
    notarize (`notarytool`) and staple the macOS binaries; store the certificate
    and API key as repository secrets and add the steps to the workflow.
-6. Windows code signing certificate (Authenticode) and a secret for it; sign
-   `mercury.exe` before zipping.
+6. Only if Windows returns: code signing certificate (Authenticode) and a
+   secret for it.
 7. Run the workflow on a throwaway tag in a fork or with a draft only and
    inspect the draft before publishing (ADR 0004 requires a clean runner rehearsal).
 8. Optional: Cloudflare redirect `mercury.ftomelin.dev` to the GitHub feed.
