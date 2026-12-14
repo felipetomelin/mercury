@@ -192,7 +192,7 @@ jobs:
           subject-path: |
             dist/mercury-*
             dist/agent-detection-*
-            dist/felipetomelin-*.tgz
+            dist/ftomelin-*.tgz
             dist/SHA256SUMS
       - name: Create DRAFT release (never published here)
         env:
