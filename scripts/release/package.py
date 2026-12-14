@@ -4,8 +4,9 @@
 Unix targets produce:
   mercury-<version>-<key>.tar.gz   mercury, LICENSE, NOTICE, THIRD-PARTY-NOTICES/
   mercury-<key>                    raw binary (what `mercury update` downloads)
-Windows targets reuse the ConPTY zip built by scripts/package_windows_conpty.py
-(`zip-extras` appends LICENSE and NOTICE) and publish it as mercury-<key>.zip.
+Windows is not a published target (docs/adr/0004-distribuicao-por-binarios.md).
+`zip-extras` is kept for when it returns: it appends LICENSE and NOTICE to the
+ConPTY zip built by scripts/package_windows_conpty.py.
 """
 from __future__ import annotations
 

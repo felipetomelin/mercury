@@ -34,8 +34,14 @@ class ReleaseScriptsTest(unittest.TestCase):
     def test_matrix_covers_updater_keys(self):
         self.assertEqual(
             {t["key"] for t in self.targets},
-            {"linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64", "windows-x86_64"},
+            {"linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64"},
         )
+
+    def test_matrix_has_no_windows_target(self):
+        for t in self.targets:
+            self.assertNotIn("windows", t["key"])
+            self.assertNotIn("msvc", t["rust_target"])
+            self.assertNotEqual(t["ext"], ".exe")
 
     def test_sums_and_manifest_use_real_hashes(self):
         make_dist(self.dir, self.targets)
@@ -44,7 +50,8 @@ class ReleaseScriptsTest(unittest.TestCase):
         self.assertEqual(sums["mercury-macos-aarch64"], hashlib.sha256(b"macos-aarch64").hexdigest())
         m = M.build_manifest(VERSION, "notes", sums, "https://example.test/dl", 23, 1, self.targets)
         self.assertEqual(m["sha256"]["linux-x86_64"], hashlib.sha256(b"linux-x86_64").hexdigest())
-        self.assertEqual(m["assets"]["windows-x86_64"], "https://example.test/dl/mercury-windows-x86_64.zip")
+        self.assertNotIn("windows-x86_64", m["assets"])
+        self.assertNotIn("windows-x86_64", m["sha256"])
         self.assertEqual(m["assets"]["macos-x86_64"], "https://example.test/dl/mercury-macos-x86_64")
         self.assertEqual(m["releases"][VERSION]["sha256"], m["sha256"])
         self.assertNotIn("mercury.dev", json.dumps(m))
