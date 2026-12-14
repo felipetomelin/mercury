@@ -6,6 +6,15 @@ use crate::protocol::{
     ClientShellUsageSummary,
 };
 
+/// `MERCURY_README_LANGUAGE` is `en` (default) or `pt-BR`.
+fn readme_language() -> crate::i18n::Language {
+    match std::env::var("MERCURY_README_LANGUAGE").as_deref() {
+        Err(_) | Ok("") | Ok("en") => crate::i18n::Language::En,
+        Ok("pt-BR") => crate::i18n::Language::PtBr,
+        Ok(other) => panic!("MERCURY_README_LANGUAGE must be en or pt-BR, got {other:?}"),
+    }
+}
+
 #[test]
 #[ignore = "manual README asset generation; see scripts/render_readme_assets.py"]
 fn export_public_readme_frames() {
@@ -13,6 +22,11 @@ fn export_public_readme_frames() {
         std::env::var_os("MERCURY_README_FRAMES").expect("set MERCURY_README_FRAMES"),
     );
     std::fs::create_dir_all(&root).unwrap();
+    export_frames(&root, readme_language());
+}
+
+fn export_frames(root: &std::path::Path, lang: crate::i18n::Language) {
+    let pt = lang == crate::i18n::Language::PtBr;
     let now = time::OffsetDateTime::now_utc().unix_timestamp() * 1000;
     let mut projected = snapshot();
     projected.workspaces[0].label = "mercury-demo".into();
@@ -24,7 +38,12 @@ fn export_public_readme_frames() {
             ClientShellProviderUsage {
                 provider: "claude".into(),
                 status: "atualizado".into(),
-                detail: "Conta conectada".into(),
+                detail: if pt {
+                    "Conta conectada"
+                } else {
+                    "Account connected"
+                }
+                .into(),
                 observed_at_unix_ms: Some(now),
                 credits: None,
                 plan_type: Some("enterprise".into()),
@@ -33,7 +52,12 @@ fn export_public_readme_frames() {
             ClientShellProviderUsage {
                 provider: "codex".into(),
                 status: "atualizado".into(),
-                detail: "Conta conectada".into(),
+                detail: if pt {
+                    "Conta conectada"
+                } else {
+                    "Account connected"
+                }
+                .into(),
                 observed_at_unix_ms: Some(now),
                 credits: None,
                 plan_type: Some("business".into()),
@@ -55,7 +79,9 @@ fn export_public_readme_frames() {
             last_activity: vec![("codex".into(), now - 12000)],
         }),
     });
-    let mut config = ClientShellConfig::from_config(&Config::default());
+    let mut ui_config = Config::default();
+    ui_config.ui.language = lang;
+    let mut config = ClientShellConfig::from_config(&ui_config);
     config.palette = Palette::catppuccin();
     let mut state = ClientShellState::new(config);
     state.set_snapshot(Box::new(projected));
@@ -71,13 +97,24 @@ fn export_public_readme_frames() {
 
     state.view = ClientShellView::Crons;
     let mut form =
-        super::super::cron_form::CronForm::new("/workspace/mercury".into(), vec![], None);
+        super::super::cron_form::CronForm::new("/workspace/mercury".into(), vec![], None, lang);
     use super::super::cron_form::Field;
-    form.set(Field::Name, "Revisão diária do projeto");
+    form.set(
+        Field::Name,
+        if pt {
+            "Revisão diária do projeto"
+        } else {
+            "Daily project review"
+        },
+    );
     form.set(Field::Offset, "-03:00");
     form.set(
         Field::Prompt,
-        "Revise as mudanças e resuma os próximos passos.",
+        if pt {
+            "Revise as mudanças e resuma os próximos passos."
+        } else {
+            "Review the changes and summarize the next steps."
+        },
     );
     let offset = mercury_cron::job::parse_utc_offset("-03:00").unwrap();
     let mut at = time::OffsetDateTime::parse(

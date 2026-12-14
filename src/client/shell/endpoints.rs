@@ -607,12 +607,14 @@ impl ClientShellState {
             .agent_presentation
             .project_snapshot_for_generation(&mut snapshot, generation);
         let usage_config = self.config.usage.clone();
-        let context_alerts = self.endpoints[index]
-            .agent_presentation
-            .context_alerts(&snapshot, &usage_config);
+        let context_alerts = self.endpoints[index].agent_presentation.context_alerts(
+            &snapshot,
+            &usage_config,
+            self.config.language,
+        );
         let budget_alerts = self.endpoints[index]
             .agent_presentation
-            .budget_alerts(&snapshot);
+            .budget_alerts(&snapshot, self.config.language);
         let presented_surface = if acknowledge_surface && endpoint_id == &self.active_endpoint_id {
             self.pane_surface.as_ref()
         } else {

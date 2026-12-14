@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::api::schema::{AgentInfo, AgentStatus};
+use crate::i18n::{Language, Msg};
 
 /// Ordenado do mais para o menos urgente (`Ord` segue a ordem das variantes).
 #[derive(
@@ -56,12 +57,13 @@ impl Attention {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: Language) -> &'static str {
         match self {
-            Self::NeedsYou => "precisa de você",
-            Self::FinishedUnseen => "terminou e ainda não foi visto",
-            Self::Working => "trabalhando sozinho",
+            Self::NeedsYou => Msg::AttentionNeedsYou,
+            Self::FinishedUnseen => Msg::AttentionFinishedUnseen,
+            Self::Working => Msg::AttentionWorking,
         }
+        .text(lang)
     }
 }
 

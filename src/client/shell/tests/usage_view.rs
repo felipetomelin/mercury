@@ -52,7 +52,7 @@ fn prepared_state(
     agents: Vec<ClientShellAgent>,
     usage: Option<ClientShellUsageSummary>,
 ) -> ClientShellState {
-    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let mut state = ClientShellState::new(pt_config());
     let mut projected = snapshot();
     projected.agents = agents;
     projected.usage = usage;

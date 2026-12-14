@@ -6,7 +6,7 @@ use crate::api::schema::{
 };
 
 fn prepared() -> ClientShellState {
-    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let mut state = ClientShellState::new(pt_config());
     state.set_endpoint_methods(Some(
         crate::server::client_commands::supported_client_shell_method_names()
             .iter()

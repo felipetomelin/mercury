@@ -3,6 +3,7 @@
 use super::super::voice_review::{system_backend, VoiceReviewPhase};
 use super::*;
 use crate::config::VoiceConfig;
+use crate::i18n::Language;
 use crate::voice_dictation::{DictationBackend, DictationUnavailable};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -53,6 +54,7 @@ impl DictationBackend for Fake {
 fn dictation_shell(enabled: bool) -> (ClientShellState, Fake) {
     let mut config = Config::default();
     config.voice.enabled = enabled;
+    config.ui.language = Language::PtBr;
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
     let mut snap = snapshot();
     let mut other = snap.panes[0].clone();
@@ -423,7 +425,7 @@ fn panes_without_a_terminal_identity_disable_dictation() {
 
 #[test]
 fn other_platforms_report_the_feature_as_unavailable() {
-    let Err(DictationUnavailable(message)) = system_backend(false) else {
+    let Err(DictationUnavailable(message)) = system_backend(false, Language::PtBr) else {
         panic!("unsupported platform must not produce a backend");
     };
     assert_eq!(message, "Ditado indisponível nesta plataforma");

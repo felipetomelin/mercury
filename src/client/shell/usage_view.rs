@@ -17,6 +17,7 @@ use ratatui::{
 
 use super::render::{display_width, put_text};
 use super::*;
+use crate::i18n::{Language, Msg};
 
 /// One rendered row of the (scrollable) Usage view body. Section headers and
 /// empty-state rows carry no `pane_id`; agent rows do, so Enter/click can
@@ -44,15 +45,15 @@ fn now_unix_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// `há 12s` for a past timestamp, `em 3h` for a future one (used for provider
+/// `12s ago` / `há 12s` for a past timestamp, `in 3h` / `em 3h` for a future one (used for provider
 /// reset times); never fabricates a number, only humanizes real timestamps
 /// the server already reported.
-fn format_relative_ms(now_ms: i64, at_ms: i64) -> String {
+fn format_relative_ms(now_ms: i64, at_ms: i64, lang: Language) -> String {
     let diff = now_ms - at_ms;
-    let (prefix, magnitude) = if diff >= 0 {
-        ("há ", diff)
+    let (msg, magnitude) = if diff >= 0 {
+        (Msg::RelativePast, diff)
     } else {
-        ("em ", -diff)
+        (Msg::RelativeFuture, -diff)
     };
     let secs = magnitude / 1000;
     let text = if secs < 60 {
@@ -64,10 +65,10 @@ fn format_relative_ms(now_ms: i64, at_ms: i64) -> String {
     } else {
         format!("{}d", secs / 86_400)
     };
-    format!("{prefix}{text}")
+    msg.fmt(lang, &[&text])
 }
 
-fn header_age_text(snapshot: &ClientShellSnapshot) -> String {
+fn header_age_text(snapshot: &ClientShellSnapshot, lang: Language) -> String {
     let latest = snapshot
         .agents
         .iter()
@@ -86,8 +87,8 @@ fn header_age_text(snapshot: &ClientShellSnapshot) -> String {
         )
         .max();
     match latest {
-        Some(at) => format!("dados de {}", format_relative_ms(now_unix_ms(), at)),
-        None => "sem dados ainda".to_string(),
+        Some(at) => Msg::UsageDataFrom.fmt(lang, &[&format_relative_ms(now_unix_ms(), at, lang)]),
+        None => Msg::UsageNoDataYet.text(lang).to_string(),
     }
 }
 
@@ -111,9 +112,52 @@ fn section_header(label: &str, width: usize) -> String {
     text
 }
 
+/// The wire status is a stable code produced by the server; only its display
+/// text follows the interface language. Unknown codes are shown as received.
+fn provider_status_text(status: &str, lang: Language) -> String {
+    [
+        Msg::UsageStatusUpdated,
+        Msg::UsageStatusStale,
+        Msg::UsageStatusUnavailable,
+        Msg::UsageStatusQuerying,
+    ]
+    .into_iter()
+    .find(|msg| msg.text(Language::PtBr) == status)
+    .map_or_else(|| status.to_owned(), |msg| msg.text(lang).to_owned())
+}
+
+/// Server detail texts are fixed sentences; known ones are shown in the
+/// interface language, anything else (for example `ok`) as received.
+fn provider_detail_text(detail: &str, lang: Language) -> String {
+    let (base, refreshing) =
+        match detail.strip_suffix(Msg::UsageDetailRefreshingSuffix.text(Language::PtBr)) {
+            Some(base) => (base, true),
+            None => (detail, false),
+        };
+    let mut text = [
+        Msg::UsageDetailNoLogin,
+        Msg::UsageDetailCliMissing,
+        Msg::UsageDetailIncompatible,
+        Msg::UsageDetailAccountChanged,
+        Msg::UsageDetailSourceStale,
+        Msg::UsageDetailTimedOut,
+        Msg::UsageDetailFailed,
+        Msg::UsageDetailSessionSource,
+        Msg::UsageDetailWaiting,
+    ]
+    .into_iter()
+    .find(|msg| msg.text(Language::PtBr) == base)
+    .map_or_else(|| base.to_owned(), |msg| msg.text(lang).to_owned());
+    if refreshing {
+        text.push_str(Msg::UsageDetailRefreshingSuffix.text(lang));
+    }
+    text
+}
+
 fn provider_lines(
     providers: &[crate::protocol::ClientShellProviderUsage],
     palette: &Palette,
+    lang: Language,
 ) -> Vec<UsageLine> {
     let mut lines = Vec::new();
     for p in providers {
@@ -125,17 +169,25 @@ fn provider_lines(
         } else {
             palette.accent
         };
-        let plan = p.plan_type.as_deref().unwrap_or("plano não informado");
+        let plan = p
+            .plan_type
+            .as_deref()
+            .unwrap_or_else(|| Msg::UsagePlanUnknown.text(lang));
         lines.push(UsageLine::plain(
-            format!("  {} · perfil atual · plano {}", p.provider, plan),
+            Msg::UsageProviderHeader.fmt(lang, &[&p.provider, &plan]),
             Style::default().fg(color).add_modifier(Modifier::BOLD),
         ));
         let age = p
             .observed_at_unix_ms
-            .map(|at| format_relative_ms(now_unix_ms(), at))
-            .unwrap_or_else(|| "sem amostra".into());
+            .map(|at| format_relative_ms(now_unix_ms(), at, lang))
+            .unwrap_or_else(|| Msg::UsageNoSample.text(lang).into());
         lines.push(UsageLine::plain(
-            format!("  {} · {} · {}", p.status, p.detail, age),
+            format!(
+                "  {} · {} · {}",
+                provider_status_text(&p.status, lang),
+                provider_detail_text(&p.detail, lang),
+                age
+            ),
             Style::default().fg(if stale {
                 palette.yellow
             } else {
@@ -144,15 +196,15 @@ fn provider_lines(
         ));
         if let Some(credits) = &p.credits {
             lines.push(UsageLine::plain(
-                format!(
-                    "  Créditos: {}",
-                    if credits.unlimited {
-                        "ilimitados"
+                Msg::UsageCredits.fmt(
+                    lang,
+                    &[&if credits.unlimited {
+                        Msg::UsageCreditsUnlimited.text(lang)
                     } else if credits.has_credits {
-                        "disponíveis"
+                        Msg::UsageCreditsAvailable.text(lang)
                     } else {
-                        "esgotados"
-                    }
+                        Msg::UsageCreditsExhausted.text(lang)
+                    }],
                 ),
                 Style::default().fg(palette.subtext0),
             ));
@@ -160,9 +212,9 @@ fn provider_lines(
         if p.limits.is_empty() {
             lines.push(UsageLine::plain(
                 if p.plan_type.is_some() {
-                    "  Plano não informou janelas de limite nesta consulta"
+                    Msg::UsageNoWindows.text(lang)
                 } else {
-                    "  Aguardando limites da conta · r atualizar"
+                    Msg::UsageAwaitingLimits.text(lang)
                 },
                 Style::default().fg(palette.subtext0),
             ));
@@ -170,24 +222,20 @@ fn provider_lines(
         for limit in &p.limits {
             let used = (u32::from(limit.used_permille) + 5) / 10;
             let label = if limit.key == "individual" {
-                format!(
-                    "{}% restante · {}% utilizado",
-                    100u32.saturating_sub(used),
-                    used
-                )
+                Msg::UsageRemainingUsed.fmt(lang, &[&100u32.saturating_sub(used), &used])
             } else {
-                format!("{used}% utilizado")
+                Msg::UsageUsedPercent.fmt(lang, &[&used])
             };
             let fill = usize::from(limit.used_permille.min(1000)) / 50;
             let bar = format!("{}{}", "━".repeat(fill), "─".repeat(20 - fill));
             let reset = limit
                 .resets_at_unix_ms
-                .map(|at| format_relative_ms(now_unix_ms(), at))
-                .unwrap_or_else(|| "não informado".into());
+                .map(|at| format_relative_ms(now_unix_ms(), at, lang))
+                .unwrap_or_else(|| Msg::NotReported.text(lang).into());
             let window = limit
                 .window_minutes
                 .map(format_window_minutes)
-                .unwrap_or_else(|| "cota da conta".into());
+                .unwrap_or_else(|| Msg::UsageAccountQuota.text(lang).into());
             let color = if limit.used_permille >= 900 {
                 palette.gauge_crit
             } else if limit.used_permille >= 700 {
@@ -200,7 +248,7 @@ fn provider_lines(
                 Style::default().fg(color),
             ));
             lines.push(UsageLine::plain(
-                format!("  {bar} · renova {reset}"),
+                Msg::UsageResets.fmt(lang, &[&bar, &reset]),
                 Style::default().fg(palette.subtext0),
             ));
         }
@@ -208,7 +256,7 @@ fn provider_lines(
     }
     if lines.is_empty() {
         lines.push(UsageLine::plain(
-            "  Consultando contas conectadas…",
+            Msg::UsageQuerying.text(lang),
             Style::default().fg(palette.subtext0),
         ));
     }
@@ -261,10 +309,11 @@ fn budget_level_color(
 fn budget_lines(
     budgets: &[crate::protocol::ClientShellUsageBudget],
     palette: &Palette,
+    lang: Language,
 ) -> Vec<UsageLine> {
     if budgets.is_empty() {
         return vec![UsageLine::plain(
-            "  nenhum orçamento configurado ainda",
+            Msg::UsageNoBudgets.text(lang),
             Style::default().fg(palette.overlay0),
         )];
     }
@@ -278,7 +327,7 @@ fn budget_lines(
                 budget_gauge_bar(budget.used_permille)
             );
             if budget.level == crate::protocol::ClientShellBudgetLevel::Unavailable {
-                text.push_str("  n/a (janela não reportada pela fonte)");
+                text.push_str(Msg::UsageBudgetNa.text(lang));
             } else {
                 text.push_str(&format!(
                     "  {} / {}",
@@ -294,19 +343,19 @@ fn budget_lines(
                     text.push_str(" ✗");
                 }
                 if let Some(resets_at) = budget.resets_at_unix_ms {
-                    text.push_str(&format!(
-                        "  reset {}",
-                        format_relative_ms(now_ms, resets_at)
-                    ));
+                    text.push_str(
+                        &Msg::UsageBudgetReset
+                            .fmt(lang, &[&format_relative_ms(now_ms, resets_at, lang)]),
+                    );
                 }
                 if let Some(forecast) = budget.forecast_exhausted_at_unix_ms {
-                    text.push_str(&format!(
-                        "  estoura {}",
-                        format_relative_ms(now_ms, forecast)
-                    ));
+                    text.push_str(
+                        &Msg::UsageBudgetForecast
+                            .fmt(lang, &[&format_relative_ms(now_ms, forecast, lang)]),
+                    );
                 }
                 if budget.partial {
-                    text.push_str(" · parcial");
+                    text.push_str(Msg::UsageBudgetPartial.text(lang));
                 }
             }
             UsageLine::plain(
@@ -327,7 +376,7 @@ fn agent_lines(
         .collect::<Vec<_>>();
     if relevant.is_empty() {
         return vec![UsageLine::plain(
-            "  nenhum agente com usage reportado",
+            Msg::UsageNoAgents.text(config.language),
             Style::default().fg(config.palette.overlay0),
         )];
     }
@@ -378,11 +427,12 @@ fn usage_lines(
     width: usize,
 ) -> Vec<UsageLine> {
     let palette = &config.palette;
+    let lang = config.language;
     let header_style = Style::default()
         .fg(palette.overlay1)
         .add_modifier(Modifier::BOLD);
     let mut lines = vec![UsageLine::plain(
-        section_header("Provedor", width),
+        section_header(Msg::UsageSectionProvider.text(lang), width),
         header_style,
     )];
     let (providers, budgets) = snapshot
@@ -390,10 +440,10 @@ fn usage_lines(
         .as_ref()
         .map(|summary| (summary.providers.as_slice(), summary.budgets.as_slice()))
         .unwrap_or((&[], &[]));
-    lines.extend(provider_lines(providers, palette));
+    lines.extend(provider_lines(providers, palette, lang));
     if let Some(activity) = snapshot.usage.as_ref().and_then(|u| u.activity.as_ref()) {
         lines.push(UsageLine::plain(
-            "─ Histórico local · Hoje (UTC)",
+            Msg::UsageLocalHistory.text(lang),
             Style::default()
                 .fg(palette.accent)
                 .add_modifier(Modifier::BOLD),
@@ -404,35 +454,29 @@ fn usage_lines(
             u128::from(activity.cache_read_today) * 100 / u128::from(activity.input_today)
         };
         lines.push(UsageLine::plain(
-            format!(
-                "  {} tokens · {}% da entrada em cache",
-                crate::ui::format_count(activity.tokens_today),
-                cache
+            Msg::UsageTokensCache.fmt(
+                lang,
+                &[&crate::ui::format_count(activity.tokens_today), &cache],
             ),
             Style::default().fg(palette.text),
         ));
         let cost = activity
             .cost_microusd_today
-            .map(|v| {
-                format!(
-                    "≥ ${:.2} informado · cobertura parcial",
-                    v as f64 / 1_000_000.0
-                )
-            })
-            .unwrap_or_else(|| "Custo não informado pelas fontes".into());
+            .map(|v| Msg::UsageCostReported.fmt(lang, &[&format!("{:.2}", v as f64 / 1_000_000.0)]))
+            .unwrap_or_else(|| Msg::UsageCostUnknown.text(lang).into());
         lines.push(UsageLine::plain(
             format!("  {cost}"),
             Style::default().fg(palette.subtext0),
         ));
         lines.push(UsageLine::plain(
-            "  Logs locais podem incluir logins anteriores; não são a cota da conta.",
+            Msg::UsageLogsNote.text(lang),
             Style::default().fg(palette.subtext0),
         ));
         for (provider, at) in &activity.last_activity {
             lines.push(UsageLine::plain(
-                format!(
-                    "  {provider}: última atividade {}",
-                    format_relative_ms(now_unix_ms(), *at)
+                Msg::UsageLastActivity.fmt(
+                    lang,
+                    &[provider, &format_relative_ms(now_unix_ms(), *at, lang)],
                 ),
                 Style::default().fg(palette.text),
             ));
@@ -451,17 +495,17 @@ fn usage_lines(
             .map(|n| levels[(u128::from(*n) * 7 / u128::from(max)) as usize])
             .collect();
         lines.push(UsageLine::plain(
-            format!("  Tendência 7 dias UTC: {trend} · último dia = hoje"),
+            Msg::UsageTrend.fmt(lang, &[&trend]),
             Style::default().fg(palette.accent),
         ));
     }
     lines.push(UsageLine::plain(
-        section_header("Orçamentos", width),
+        section_header(Msg::UsageSectionBudgets.text(lang), width),
         header_style,
     ));
-    lines.extend(budget_lines(budgets, palette));
+    lines.extend(budget_lines(budgets, palette, lang));
     lines.push(UsageLine::plain(
-        section_header("Agentes", width),
+        section_header(Msg::UsageSectionAgents.text(lang), width),
         header_style,
     ));
     lines.extend(agent_lines(&snapshot.agents, config));
@@ -500,14 +544,14 @@ pub(super) fn render_usage_view(
     let palette = &config.palette;
     Clear.render(area, buffer);
     buffer.set_style(area, Style::default().bg(palette.panel_bg));
-    let age_text = header_age_text(snapshot);
+    let age_text = header_age_text(snapshot, config.language);
     let age_width = display_width(&age_text).min(area.width.saturating_sub(1));
     put_text(
         buffer,
         area.x.saturating_add(1),
         area.y,
         area.width.saturating_sub(age_width + 3),
-        "Usage · contas conectadas",
+        Msg::UsageTitle.text(config.language),
         Style::default()
             .fg(palette.text)
             .bg(palette.panel_bg)
@@ -531,7 +575,7 @@ pub(super) fn render_usage_view(
         area.x,
         area.y + 1,
         area.width,
-        "r atualizar · ↑↓ agentes · Enter abrir · PgUp/PgDn rolar · q sair",
+        Msg::UsageHint.text(config.language),
         Style::default().fg(palette.subtext0).bg(palette.panel_bg),
     );
     let viewport = Rect::new(
