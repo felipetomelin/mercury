@@ -144,4 +144,105 @@ fn export_frames(root: &std::path::Path, lang: crate::i18n::Language) {
         serde_json::to_vec(&frame.frame).unwrap(),
     )
     .unwrap();
+
+    // Session list sorted by attention: waiting on you, finished and unseen, working.
+    let mut projected = snapshot();
+    let names = [
+        ("pane_1", "acme-api", AgentStatus::Working, 1),
+        ("pane_2", "billing-web", AgentStatus::Blocked, 2),
+        ("pane_3", "docs-site", AgentStatus::Working, 3),
+        ("pane_4", "infra-tools", AgentStatus::Working, 4),
+    ];
+    let (workspace, tab, pane) = (
+        projected.workspaces[0].clone(),
+        projected.tabs[0].clone(),
+        projected.panes[0].clone(),
+    );
+    projected.workspaces.clear();
+    projected.tabs.clear();
+    projected.panes.clear();
+    for (index, (pane_id, label, status, seq)) in names.iter().enumerate() {
+        let id = index + 1;
+        let mut workspace = workspace.clone();
+        workspace.workspace_id = format!("ws_{id}");
+        workspace.active_tab_id = format!("tab_{id}");
+        workspace.label = (*label).into();
+        workspace.new_workspace_cwd = format!("/workspace/{label}");
+        workspace.project_path = Some(format!("/workspace/{label}"));
+        workspace.number = id;
+        workspace.focused = id == 1;
+        workspace.agent_status = *status;
+        projected.workspaces.push(workspace);
+        let mut tab = tab.clone();
+        tab.tab_id = format!("tab_{id}");
+        tab.workspace_id = format!("ws_{id}");
+        tab.focused = id == 1;
+        tab.agent_status = *status;
+        projected.tabs.push(tab);
+        let mut pane = pane.clone();
+        pane.pane_id = (*pane_id).into();
+        pane.workspace_id = format!("ws_{id}");
+        pane.tab_id = format!("tab_{id}");
+        pane.cwd = Some(format!("/workspace/{label}"));
+        pane.foreground_cwd = pane.cwd.clone();
+        pane.focused = id == 1;
+        projected.panes.push(pane);
+        projected.agents.push(ClientShellAgent {
+            pane_id: (*pane_id).into(),
+            workspace_id: format!("ws_{id}"),
+            tab_id: format!("tab_{id}"),
+            name: Some(if id % 2 == 0 { "claude" } else { "codex" }.into()),
+            display_agent: None,
+            agent: Some(if id % 2 == 0 { "claude" } else { "codex" }.into()),
+            title: None,
+            terminal_title: None,
+            terminal_title_stripped: None,
+            agent_status: *status,
+            state_change_seq: *seq,
+            state_labels: Vec::new(),
+            tokens: Vec::new(),
+            focused: id == 1,
+            usage: None,
+        });
+    }
+    projected.focused_workspace_id = Some("ws_1".into());
+    projected.focused_tab_id = Some("tab_1".into());
+    projected.focused_pane_id = Some("pane_1".into());
+    let mut config = Config::default();
+    config.ui.status_indicators = crate::config::StatusIndicatorStyle::Symbols;
+    config.ui.agent_panel_sort = crate::config::AgentPanelSortConfig::Priority;
+    let mut config = ClientShellConfig::from_config(&config);
+    config.palette = Palette::catppuccin();
+    let mut state = ClientShellState::new(config);
+    let demo_surface = |revision: u64| {
+        let mut surface = surface();
+        surface.projection_revision = revision;
+        surface.surface_revision = revision;
+        let text = Buffer::with_lines([
+            "acme-api: running the test suite",
+            "  38 passed, 0 failed",
+            "  working on the retry policy...",
+        ]);
+        surface.frame = FrameData::from_ratatui_buffer_with_hyperlinks(&text, None, &[]);
+        surface.panes[0].rect.width = 34;
+        surface.panes[0].rect.height = 3;
+        surface.panes[0].inner_rect = surface.panes[0].rect.clone();
+        surface
+    };
+    state.set_snapshot(Box::new(projected.clone()));
+    state.set_pane_surface(demo_surface(1));
+    // docs-site finishes while another session is in focus: finished and unseen.
+    projected.revision = 2;
+    projected.agents[2].agent_status = AgentStatus::Idle;
+    projected.agents[2].state_change_seq = 5;
+    projected.workspaces[2].agent_status = AgentStatus::Idle;
+    projected.tabs[2].agent_status = AgentStatus::Idle;
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(demo_surface(2));
+    let frame = state.compose(112, 24).expect("attention frame");
+    std::fs::write(
+        root.join("attention.json"),
+        serde_json::to_vec(&frame.frame).unwrap(),
+    )
+    .unwrap();
 }
