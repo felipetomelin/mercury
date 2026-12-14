@@ -92,7 +92,7 @@ def main() -> None:
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     font = font_path(args.font)
-    for name in ["usage", "crons", "knowledge"]:
+    for name in ["usage", "crons", "knowledge", "attention"]:
         screenshot(args.frames / (name + ".json"), args.output / (name + ".png"), font)
     social = Image.new("RGB", (1280, 640))
     draw = ImageDraw.Draw(social)
@@ -115,7 +115,7 @@ def main() -> None:
     ]:
         draw.text((x, y), text, font=ImageFont.truetype(face, size), fill=fill)
     social.save(args.output / "social-preview.png", optimize=True)
-    print("Rendered Usage, Crons, Knowledge and social preview assets.")
+    print("Rendered Usage, Crons, Knowledge, Attention and social preview assets.")
 
 
 if __name__ == "__main__":
