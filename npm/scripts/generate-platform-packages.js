@@ -2,7 +2,7 @@
 'use strict';
 // Generates publishable npm packages from release binaries.
 //
-//   node scripts/generate-platform-packages.js --version 0.9.3 --out ./out \
+//   node scripts/generate-platform-packages.js --version 0.10.0 --out ./out \
 //     --source darwin-arm64=/path/to/mercury
 //
 // Writes out/<platform>/ for each --source and out/mercury/ (the main package
