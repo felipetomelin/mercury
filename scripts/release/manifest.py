@@ -3,7 +3,7 @@
 
 `sums`      writes SHA256SUMS for every file in a directory (sha256sum format).
 `manifest`  writes latest.json in the schema src/update.rs parses: raw binaries
-            for unix keys, a zip for windows, hashes copied from SHA256SUMS.
+            per target, hashes copied from SHA256SUMS.
 `catalog`   writes the agent-detection catalog as flat release assets
             (agent-detection-index.toml with a sha256 per entry, plus
             agent-detection-<file>.toml); latest.json pins the index sha256.
@@ -84,8 +84,7 @@ def build_catalog(src: Path, out: Path) -> Path:
 
 
 def asset_name(target: dict) -> str:
-    # windows asset is the zip with the ConPTY bundle, unix is the raw binary
-    return f"mercury-{target['key']}.zip" if target["ext"] == ".exe" else raw_name(target["key"])
+    return raw_name(target["key"])
 
 
 def build_manifest(version: str, notes: str, sums: dict[str, str], asset_base_url: str,

@@ -31,7 +31,6 @@
     "@felipetomelin/mercury-darwin-arm64": "0.9.3",
     "@felipetomelin/mercury-darwin-x64": "0.9.3",
     "@felipetomelin/mercury-linux-arm64": "0.9.3",
-    "@felipetomelin/mercury-linux-x64": "0.9.3",
-    "@felipetomelin/mercury-win32-x64": "0.9.3"
+    "@felipetomelin/mercury-linux-x64": "0.9.3"
   }
 }

@@ -157,3 +157,13 @@ Consequencia: o terminal embutido nao tem build para Windows hoje. O job fica
 informativo (`continue-on-error`) ate a decisao de produto sobre o Windows
 nativo. Opcoes: atualizar o libghostty-vt vendido, tentar o alvo `windows-gnu`,
 ou retirar a linha Windows do release (recomendado por ora).
+
+### Decisao: Windows fora do release
+
+A opcao C foi aceita: `x86_64-pc-windows-msvc` saiu de
+`scripts/release/targets.json`, de `distribution/latest.json`, do pacote npm
+(`@felipetomelin/mercury-win32-x64`) e do `release.yml`. O codigo Windows do
+app, `distribution/install.ps1` e `scripts/package_windows_conpty.py` ficam.
+O job Windows do `ci.yml` continua informativo. Condicao para reabrir: libghostty-vt
+vendido atualizado e compilando no Windows, ou alvo `windows-gnu` funcionando.
+Ver ADR 0004.

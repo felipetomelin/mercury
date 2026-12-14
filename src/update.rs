@@ -4162,14 +4162,11 @@ mod tests {
             );
         }
 
-        if let Some(windows) = manifest.assets.get("windows-x86_64") {
-            assert!(windows.url.ends_with("/mercury-windows-x86_64.zip"));
-            assert_eq!(
-                manifest.sha256.get("windows-x86_64").map(String::len),
-                Some(64),
-                "missing SHA-256 checksum for windows-x86_64"
-            );
-        }
+        assert!(
+            !manifest.assets.contains_key("windows-x86_64")
+                && !manifest.sha256.contains_key("windows-x86_64"),
+            "windows-x86_64 is not a published release target"
+        );
 
         for (version, release) in &manifest.releases {
             let assets = release
@@ -4198,19 +4195,10 @@ mod tests {
                     "unexpected asset name for {version} {target}: {url}"
                 );
             }
-            if let Some(windows) = assets.get("windows-x86_64") {
-                let windows: AssetRef = serde_json::from_value(windows.clone())
-                    .unwrap_or_else(|_| panic!("invalid Windows asset for release {version}"));
-                assert!(windows.url.ends_with("/mercury-windows-x86_64.zip"));
-                let checksums = release
-                    .get("sha256")
-                    .and_then(serde_json::Value::as_object)
-                    .unwrap_or_else(|| panic!("missing checksums for release {version}"));
-                assert!(checksums
-                    .get("windows-x86_64")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|value| value.len() == 64));
-            }
+            assert!(
+                !assets.contains_key("windows-x86_64"),
+                "windows-x86_64 is not a published release target for {version}"
+            );
         }
     }
 }
