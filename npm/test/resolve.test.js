@@ -9,10 +9,10 @@ const { platformPackageName, resolveBinary, SUPPORTED, binaryFileName } = requir
 const { generate } = require('../scripts/generate-platform-packages.js');
 
 test('maps every supported platform to a scoped package', () => {
-  assert.equal(platformPackageName('darwin', 'arm64'), '@felipetomelin/mercury-darwin-arm64');
-  assert.equal(platformPackageName('darwin', 'x64'), '@felipetomelin/mercury-darwin-x64');
-  assert.equal(platformPackageName('linux', 'x64'), '@felipetomelin/mercury-linux-x64');
-  assert.equal(platformPackageName('linux', 'arm64'), '@felipetomelin/mercury-linux-arm64');
+  assert.equal(platformPackageName('darwin', 'arm64'), '@ftomelin/mercury-darwin-arm64');
+  assert.equal(platformPackageName('darwin', 'x64'), '@ftomelin/mercury-darwin-x64');
+  assert.equal(platformPackageName('linux', 'x64'), '@ftomelin/mercury-linux-x64');
+  assert.equal(platformPackageName('linux', 'arm64'), '@ftomelin/mercury-linux-arm64');
   assert.equal(SUPPORTED.size, 4);
 });
 
@@ -30,11 +30,11 @@ test('resolves bin/mercury beside the platform package.json', () => {
     arch: 'arm64',
     resolvePackageJson: (id) => {
       seen.push(id);
-      return '/x/node_modules/@felipetomelin/mercury-darwin-arm64/package.json';
+      return '/x/node_modules/@ftomelin/mercury-darwin-arm64/package.json';
     },
   });
-  assert.deepEqual(seen, ['@felipetomelin/mercury-darwin-arm64/package.json']);
-  assert.equal(bin, path.join('/x/node_modules/@felipetomelin/mercury-darwin-arm64', 'bin', 'mercury'));
+  assert.deepEqual(seen, ['@ftomelin/mercury-darwin-arm64/package.json']);
+  assert.equal(bin, path.join('/x/node_modules/@ftomelin/mercury-darwin-arm64', 'bin', 'mercury'));
 });
 
 test('windows is not a published npm platform', () => {
@@ -51,7 +51,7 @@ test('missing optional dependency gives an actionable error', () => {
 
 test('main package.json pins every platform package to its own version', () => {
   const pkg = require('../package.json');
-  const expected = [...SUPPORTED].map((k) => `@felipetomelin/mercury-${k}`).sort();
+  const expected = [...SUPPORTED].map((k) => `@ftomelin/mercury-${k}`).sort();
   assert.deepEqual(Object.keys(pkg.optionalDependencies).sort(), expected);
   for (const v of Object.values(pkg.optionalDependencies)) assert.equal(v, pkg.version);
   assert.equal(pkg.scripts.postinstall, undefined);
@@ -71,12 +71,12 @@ test('generator emits platform + main packages and the wrapper runs the binary',
     assert.deepEqual([mac.os, mac.cpu, mac.version], [['darwin'], ['arm64'], '1.2.3']);
     assert.equal(fs.existsSync(path.join(out, 'win32-x64')), false);
     const main = JSON.parse(fs.readFileSync(path.join(out, 'mercury/package.json'), 'utf8'));
-    assert.equal(main.optionalDependencies['@felipetomelin/mercury-linux-x64'], '1.2.3');
+    assert.equal(main.optionalDependencies['@ftomelin/mercury-linux-x64'], '1.2.3');
     assert.equal(main.version, '1.2.3');
 
     // simulate an installed tree and run the real wrapper on this platform
     if (process.platform === 'darwin' && process.arch === 'arm64') {
-      const nm = path.join(tmp, 'node_modules/@felipetomelin');
+      const nm = path.join(tmp, 'node_modules/@ftomelin');
       fs.mkdirSync(nm, { recursive: true });
       fs.cpSync(path.join(out, 'mercury'), path.join(nm, 'mercury'), { recursive: true });
       fs.cpSync(path.join(out, 'darwin-arm64'), path.join(nm, 'mercury-darwin-arm64'), { recursive: true });

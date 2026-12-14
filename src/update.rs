@@ -46,7 +46,7 @@ const MERCURY_UPDATE_COMMAND: &str = "mercury update";
 const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade mercury";
 const MISE_UPDATE_COMMAND: &str = "mise upgrade mercury";
 const NIX_UPDATE_COMMAND: &str = "update through Nix";
-const NPM_UPDATE_COMMAND: &str = "npm update -g @felipetomelin/mercury";
+const NPM_UPDATE_COMMAND: &str = "npm update -g @ftomelin/mercury";
 const MISE_INSTALLS_DIR_ENV: &str = "MISE_INSTALLS_DIR";
 const FAKE_UPDATE_VERSION_ENV: &str = "MERCURY_FAKE_UPDATE_VERSION";
 const FAKE_UPDATE_NOTES_VERSION_ENV: &str = "MERCURY_FAKE_UPDATE_NOTES_VERSION";
@@ -1991,7 +1991,7 @@ pub(crate) fn package_manager_channel_update_guidance_for_current_install() -> O
     } else if is_nix_managed_install() {
         Some("Update through Nix to update Nix-managed Mercury installs.")
     } else if is_npm_managed_install() {
-        Some("Use `npm update -g @felipetomelin/mercury` to update npm installs.")
+        Some("Use `npm update -g @ftomelin/mercury` to update npm installs.")
     } else {
         None
     }
@@ -2010,7 +2010,7 @@ fn preview_channel_rejection_for_exe_path(path: &Path) -> Option<&'static str> {
         Some("preview channel is only available for direct Mercury installs; Nix installs update through Nix")
     } else if is_npm_managed_exe_path_following_links(path) {
         Some(
-            "preview channel is only available for direct Mercury installs; npm installs update through `npm update -g @felipetomelin/mercury`",
+            "preview channel is only available for direct Mercury installs; npm installs update through `npm update -g @ftomelin/mercury`",
         )
     } else {
         None
@@ -2049,7 +2049,7 @@ fn is_npm_managed_exe_path_following_links(path: &Path) -> bool {
 }
 
 /// Binary shipped by an npm platform package:
-/// `.../node_modules/@felipetomelin/mercury-<platform>/bin/mercury[.exe]`.
+/// `.../node_modules/@ftomelin/mercury-<platform>/bin/mercury[.exe]`.
 fn is_npm_managed_exe_path(path: &Path) -> bool {
     let components: Vec<_> = path
         .components()
@@ -2057,7 +2057,7 @@ fn is_npm_managed_exe_path(path: &Path) -> bool {
         .collect();
     components.windows(5).any(|window| {
         window[0] == "node_modules"
-            && window[1] == "@felipetomelin"
+            && window[1] == "@ftomelin"
             && window[2].starts_with("mercury-")
             && window[3] == "bin"
             && (window[4] == "mercury" || window[4] == "mercury.exe")
@@ -2970,9 +2970,9 @@ mod tests {
     #[test]
     fn npm_platform_package_path_is_detected() {
         for path in [
-            "/usr/lib/node_modules/@felipetomelin/mercury-darwin-arm64/bin/mercury",
-            "/home/u/proj/node_modules/@felipetomelin/mercury-linux-x64/bin/mercury",
-            "C:/Users/u/AppData/Roaming/npm/node_modules/@felipetomelin/mercury-win32-x64/bin/mercury.exe",
+            "/usr/lib/node_modules/@ftomelin/mercury-darwin-arm64/bin/mercury",
+            "/home/u/proj/node_modules/@ftomelin/mercury-linux-x64/bin/mercury",
+            "C:/Users/u/AppData/Roaming/npm/node_modules/@ftomelin/mercury-win32-x64/bin/mercury.exe",
         ] {
             assert!(is_npm_managed_exe_path(Path::new(path)), "{path}");
         }
@@ -2983,12 +2983,12 @@ mod tests {
             "/x/node_modules/other/mercury-darwin-arm64/bin/mercury"
         )));
         assert!(preview_channel_rejection_for_exe_path(Path::new(
-            "/usr/lib/node_modules/@felipetomelin/mercury-darwin-arm64/bin/mercury"
+            "/usr/lib/node_modules/@ftomelin/mercury-darwin-arm64/bin/mercury"
         ))
         .is_some_and(|message| message.contains("npm")));
         assert_eq!(
             update_install_instruction(NPM_UPDATE_COMMAND),
-            "detach, run `npm update -g @felipetomelin/mercury`, then run Mercury again to reconnect"
+            "detach, run `npm update -g @ftomelin/mercury`, then run Mercury again to reconnect"
         );
     }
 
