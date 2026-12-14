@@ -226,7 +226,7 @@ fn export_frames(root: &std::path::Path, lang: crate::i18n::Language) {
         surface.frame = FrameData::from_ratatui_buffer_with_hyperlinks(&text, None, &[]);
         surface.panes[0].rect.width = 34;
         surface.panes[0].rect.height = 3;
-        surface.panes[0].inner_rect = surface.panes[0].rect.clone();
+        surface.panes[0].inner_rect = surface.panes[0].rect;
         surface
     };
     state.set_snapshot(Box::new(projected.clone()));

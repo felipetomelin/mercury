@@ -1000,7 +1000,7 @@ fn attention_cli_reports_fake_agent_states_in_text_and_json() {
     report("blocked", 2);
     let text = run(&["attention"]);
     assert!(
-        text.contains(&pane) && text.contains("precisa de voc"),
+        text.contains(&pane) && text.contains("needs you"),
         "{text}"
     );
     let entries: Value = serde_json::from_str(&run(&["attention", "--json"])).unwrap();
@@ -1021,7 +1021,7 @@ fn attention_cli_reports_fake_agent_states_in_text_and_json() {
         .find(|e| e["pane_id"] == json!(pane))
         .unwrap();
     assert_eq!(entry["attention"], "finished_unseen");
-    assert!(run(&["attention"]).contains("terminou"));
+    assert!(run(&["attention"]).contains("finished, not yet seen"));
     run(&["attention", "--mark-seen"]);
     let entries: Value = serde_json::from_str(&run(&["attention", "--json"])).unwrap();
     assert!(entries
