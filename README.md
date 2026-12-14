@@ -8,8 +8,9 @@
 </p>
 
 <p align="center">
-  <a href="#screenshots">Screenshots</a> · <a href="#install">Install</a> ·
-  <a href="#requirements-and-platforms">Requirements</a> · <a href="#status">Status</a> ·
+  <a href="#screenshots">Screenshots</a> · <a href="#languages">Languages</a> ·
+  <a href="#install">Install</a> · <a href="#requirements-and-platforms">Requirements</a> ·
+  <a href="#status">Status</a> ·
   <a href="#documentation">Docs</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
@@ -31,8 +32,9 @@ scheduling and Markdown knowledge live in the same window.
 ## Screenshots
 
 All images use fictional demo data (projects such as `acme-api` and
-`billing-web`) and an isolated, synthetic setup. The interface text is
-currently in Portuguese. See [how they were generated](assets/mercury/README.md).
+`billing-web`) and an isolated, synthetic setup. The interface is shown in
+English, its default. Two PT-BR variants follow the English ones (see
+[Languages](#languages)). See [how they were generated](assets/mercury/README.md).
 
 ### Web IDE
 
@@ -52,6 +54,11 @@ with pause, resume and cancel.
 
 The same list works on a narrow screen.
 
+The IDE also runs in Portuguese (PT-BR), chosen with the EN | PT-BR picker in the
+header:
+
+<img src="assets/mercury/ide-desktop-pt-br.png" alt="Mercury web IDE in Portuguese (PT-BR), with the EN | PT-BR language picker in the header" width="100%" />
+
 ### Terminal
 
 <img src="assets/mercury/attention.png" alt="Mercury terminal sidebar with sessions sorted by attention: one needing you, one finished and unseen, two working" width="100%" />
@@ -63,10 +70,27 @@ The sidebar header counts each state, and the list follows the same order.
 Account limits are separate from local token and cost history. When a provider
 does not report a quota, Mercury says so instead of inventing a number.
 
+<img src="assets/mercury/usage-pt-br.png" alt="Mercury Usage tab in Portuguese (PT-BR)" width="100%" />
+
+The same tab with the optional PT-BR interface.
+
 <img src="assets/mercury/crons.png" alt="Mercury scheduling form with a weekday preset, explicit timezone, next occurrence, executor and review controls" width="100%" />
 
 Choose a schedule and executor, check the timezone and next run, then review
 before saving.
+
+## Languages
+
+The interface is in English by default. PT-BR is supported as an option:
+
+- **Terminal UI and CLI:** set `[ui] language = "pt-BR"` in the config, or use
+  the `language` tab in the settings. `mercury config language` prints the
+  effective language.
+- **Web IDE:** use the EN | PT-BR picker in the header, or open the URL with
+  `?lang=pt-BR`.
+
+A config written before this option existed has no `[ui]` section and now shows
+English. Details are in [Interface language](docs/dev/i18n.md).
 
 ## Install
 

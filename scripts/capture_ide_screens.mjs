@@ -1,5 +1,7 @@
 // Captures the README screenshots of the web IDE against an isolated debug server with
 // synthetic sessions (fictional names, no provider). macOS + Chrome. Needs target/debug/mercury.
+// The main shots are in English (the IDE default); one extra shot, ide-desktop-pt-br, switches
+// the header picker to PT-BR (same effect as opening the URL with ?lang=pt-BR).
 // Usage: node scripts/capture_ide_screens.mjs [output-dir]   (default: assets/mercury)
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -39,15 +41,15 @@ try {
   start(binary, ['server']);
   await until(async () => (await call('ping')).result);
   const sessions = [
-    ['acme-api', 'blocked', 'claude', 'Preciso de confirmação para rodar a migração 0042 em staging.'],
-    ['billing-web', 'blocked', 'codex', 'Posso remover o fallback de moeda antiga? Aguardando sua decisão.'],
-    ['docs-site', 'idle', 'claude', 'Guia de instalação revisado. 14 links verificados, nenhum quebrado.'],
-    ['infra-tools', 'idle', 'codex', 'Testes do módulo de backup passaram (38 ok, 0 falhas).'],
-    ['mobile-app', 'working', 'claude', 'Atualizando as telas de login e cadastro...'],
-    ['data-pipeline', 'working', 'codex', 'Reprocessando o lote de ontem (62%).'],
+    ['acme-api', 'blocked', 'claude', 'I need your confirmation to run migration 0042 on staging.', 'Preciso da sua confirmação para rodar a migração 0042 em staging.'],
+    ['billing-web', 'blocked', 'codex', 'Can I remove the old currency fallback? Waiting for your decision.', 'Posso remover o fallback de moeda antiga? Aguardando sua decisão.'],
+    ['docs-site', 'idle', 'claude', 'Install guide reviewed. 14 links checked, none broken.', 'Guia de instalação revisado. 14 links verificados, nenhum quebrado.'],
+    ['infra-tools', 'idle', 'codex', 'Backup module tests passed (38 ok, 0 failures).', 'Testes do módulo de backup passaram (38 ok, 0 falhas).'],
+    ['mobile-app', 'working', 'claude', 'Updating the login and sign-up screens...', 'Atualizando as telas de login e cadastro...'],
+    ['data-pipeline', 'working', 'codex', 'Reprocessing yesterday\'s batch (62%).', 'Reprocessando o lote de ontem (62%).'],
   ];
   const panes = {}; const workspaces = {};
-  for (const [name, state, agent, line] of sessions) {
+  for (const [name, state, agent, line, linePt] of sessions) {
     await mkdir(demo + '/' + name + '/src/handlers', { recursive: true });
     const created = await call('workspace.create', { cwd: demo + '/' + name, label: name });
     const pane = created.result.root_pane.pane_id; panes[name] = pane; workspaces[name] = created.result.workspace?.workspace_id;
@@ -56,7 +58,7 @@ try {
     if (state !== 'working') await call('pane.report_agent', { ...p, state, seq: 2 });
     await sleep(1500);
     await call('pane.send_text', { pane_id: pane, text: `PS1='$ '\n` }); await sleep(600);
-    await writeFile(demo + '/' + name + '.txt', line + '\n');
+    await writeFile(demo + '/' + name + '.txt', line + '\n'); await writeFile(demo + '/' + name + '.pt.txt', linePt + '\n');
     await call('pane.send_text', { pane_id: pane, text: `clear;cat ${demo}/${name}.txt\n` });
   }
   const ide = start(binary, ['ide']);
@@ -95,13 +97,13 @@ try {
   await ev(`document.querySelector('.row[data-id="${wp}"]').click()`);
   await sleep(800);
   const setDraft = t => ev(`(() => { const m = document.querySelector('#msg'); m.value = ${JSON.stringify(t)}; m.dispatchEvent(new Event('input')); })()`);
-  for (const t of ['Depois do login, ajuste o layout do cadastro em telas pequenas.', 'Rode a suíte de testes e resuma as falhas.']) {
+  for (const t of ['After login, adjust the sign-up layout on small screens.', 'Run the test suite and summarize the failures.']) {
     await setDraft(t); await ev(`document.querySelector('#enqueue').click()`); await sleep(900);
   }
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==';
-  await setDraft('Compare com a tela anexada e siga o plano.');
-  await ev(`(() => { const input = document.querySelector('#file'); const t = new DataTransfer(); t.items.add(new File([Uint8Array.from(atob('${png}'), c => c.charCodeAt(0))], 'tela-cadastro.png', { type: 'image/png' })); input.files = t.files; input.dispatchEvent(new Event('change')); })()`);
-  await until(() => ev(`document.querySelector('#attWrap .n2')?.textContent.includes('pronto')`));
+  await setDraft('Compare with the attached screen and follow the plan.');
+  await ev(`(() => { const input = document.querySelector('#file'); const t = new DataTransfer(); t.items.add(new File([Uint8Array.from(atob('${png}'), c => c.charCodeAt(0))], 'signup-screen.png', { type: 'image/png' })); input.files = t.files; input.dispatchEvent(new Event('change')); })()`);
+  await until(() => ev(`document.querySelector('#attWrap .n2')?.textContent.includes('ready')`));
   await ev(`(() => { const msg = document.querySelector('#msg'); const t = new DataTransfer(); t.setData('text/plain', ${JSON.stringify(demo + '/mobile-app/src/handlers/signup.rs')}); msg.dispatchEvent(new ClipboardEvent('paste', { clipboardData: t, bubbles: true, cancelable: true })); })()`);
   await ev(`document.querySelector('#tab-queue').click()`);
   await sleep(2500);
@@ -112,5 +114,15 @@ try {
   await ev(`document.querySelector('.mnav [data-view="list"]').click()`);
   await shot('ide-mobile', 390, 844, 2, true);
   console.log('overflow', await ev(`Math.max(0, document.documentElement.scrollWidth - innerWidth)`));
+  // Extra PT-BR shot: terminal text in Portuguese, picker switched to PT-BR.
+  for (const name of Object.keys(panes)) await call('pane.send_text', { pane_id: panes[name], text: `clear;cat ${demo}/${name}.pt.txt\n` });
+  await ev(`document.querySelector('#langPt').click()`);
+  console.log('lang', await ev(`document.documentElement.lang + ' ' + [...document.querySelectorAll('.langsw button')].map(b => b.textContent + ':' + b.getAttribute('aria-pressed')).join(',')`));
+  await cmd('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(600);
+  await ev(`document.querySelector('.row[data-id="${panes['acme-api']}"]').click()`);
+  await sleep(2000);
+  await ev(`document.querySelector('#tab-info').click()`);
+  await shot('ide-desktop-pt-br', 1440, 900, 1);
 } catch (e) { console.error(e); console.error(logs.join('').replace(/([?&#](?:token|t)=)[A-Za-z0-9_-]+/g, '$1REDACTED').slice(-1500)); process.exitCode = 1; }
 finally { ws?.close(); for (const c of children.reverse()) c.kill('SIGTERM'); await sleep(500); for (const c of children) c.kill('SIGKILL'); await rm(base, { recursive: true, force: true }); await rm(sock, { force: true }); await rm(env.MERCURY_CLIENT_SOCKET_PATH, { force: true }); await rm(demo, { recursive: true, force: true }); }

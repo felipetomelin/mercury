@@ -8,8 +8,9 @@
 </p>
 
 <p align="center">
-  <a href="#imagens">Imagens</a> · <a href="#instalação">Instalação</a> ·
-  <a href="#requisitos-e-plataformas">Requisitos</a> · <a href="#estado">Estado</a> ·
+  <a href="#imagens">Imagens</a> · <a href="#idiomas">Idiomas</a> ·
+  <a href="#instalação">Instalação</a> · <a href="#requisitos-e-plataformas">Requisitos</a> ·
+  <a href="#estado">Estado</a> ·
   <a href="#documentação">Documentação</a> · <a href="README.md">English</a>
 </p>
 
@@ -32,7 +33,9 @@ mesma janela.
 ## Imagens
 
 Todas as imagens usam dados fictícios (projetos como `acme-api` e `billing-web`)
-e um ambiente isolado e sintético. O texto da interface está em português. Veja
+e um ambiente isolado e sintético. A interface aparece em inglês (o idioma padrão)
+na maioria das imagens, e em PT-BR na aba Usage do terminal e na IDE web
+(`usage-pt-br` e `ide-desktop-pt-br`). Veja [Idiomas](#idiomas) e
 [como foram geradas](assets/mercury/README.md).
 
 ### IDE web
@@ -52,13 +55,17 @@ uma sessão, com pausar, retomar e cancelar.
 
 A mesma lista funciona em tela estreita.
 
+A IDE em PT-BR, escolhido no seletor EN | PT-BR do cabeçalho:
+
+<img src="assets/mercury/ide-desktop-pt-br.png" alt="IDE web do Mercury em português (PT-BR), com o seletor de idioma EN | PT-BR no cabeçalho" width="100%" />
+
 ### Terminal
 
 <img src="assets/mercury/attention.png" alt="Barra lateral do Mercury no terminal com sessões ordenadas por atenção: uma que precisa de você, uma que terminou e não foi vista, duas trabalhando" width="100%" />
 
 O cabeçalho da barra lateral conta cada estado, e a lista segue a mesma ordem.
 
-<img src="assets/mercury/usage.png" alt="Aba Usage com os planos Claude Enterprise e Codex Business, porcentagem restante e histórico local" width="100%" />
+<img src="assets/mercury/usage-pt-br.png" alt="Aba Usage do Mercury em português (PT-BR), com os planos Claude Enterprise e Codex Business, porcentagem restante e histórico local" width="100%" />
 
 Os limites da conta aparecem separados do histórico local de tokens e custos.
 Quando o provedor não informa uma cota, a interface diz isso em vez de inventar um número.
@@ -67,6 +74,19 @@ Quando o provedor não informa uma cota, a interface diz isso em vez de inventar
 
 Escolha agenda e executor, confira o fuso e a próxima execução e revise antes de
 salvar.
+
+## Idiomas
+
+A interface vem em inglês por padrão. O PT-BR é suportado como opção:
+
+- **TUI e CLI:** defina `[ui] language = "pt-BR"` no config, ou use a aba
+  `language` das configurações. `mercury config language` mostra o idioma
+  efetivo.
+- **IDE web:** use o seletor EN | PT-BR no cabeçalho, ou abra a URL com
+  `?lang=pt-BR`.
+
+Um config antigo, sem a seção `[ui]`, passa a exibir inglês. Os detalhes estão em
+[Idioma da interface](docs/dev/i18n.md).
 
 ## Instalação
 
