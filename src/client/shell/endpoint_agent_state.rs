@@ -144,6 +144,7 @@ impl EndpointAgentPresentation {
         &mut self,
         snapshot: &ClientShellSnapshot,
         usage_config: &UsageConfig,
+        lang: crate::i18n::Language,
     ) -> Vec<crate::protocol::SemanticNotification> {
         let mut alerts = Vec::new();
         for agent in &snapshot.agents {
@@ -167,7 +168,7 @@ impl EndpointAgentPresentation {
             let percent = permille / 10;
             alerts.push(crate::protocol::SemanticNotification {
                 kind: crate::protocol::SemanticNotificationKind::Custom,
-                title: format!("contexto {estimate_marker}{percent}% — considere /compact"),
+                title: crate::i18n::Msg::ContextAlert.fmt(lang, &[&estimate_marker, &percent]),
                 body: None,
                 sound: None,
                 agent: agent.agent.clone(),
@@ -190,6 +191,7 @@ impl EndpointAgentPresentation {
     pub(super) fn budget_alerts(
         &mut self,
         snapshot: &ClientShellSnapshot,
+        lang: crate::i18n::Language,
     ) -> Vec<crate::protocol::SemanticNotification> {
         let mut alerts = Vec::new();
         let budgets = snapshot
@@ -216,10 +218,14 @@ impl EndpointAgentPresentation {
             }
             self.budget_alerted.insert(budget.name.clone(), threshold);
             let exceeded = budget.level == ClientShellBudgetLevel::Exceeded;
-            let verb = if exceeded { "estourou" } else { "atingiu" };
+            let msg = if exceeded {
+                crate::i18n::Msg::BudgetExceeded
+            } else {
+                crate::i18n::Msg::BudgetReached
+            };
             alerts.push(crate::protocol::SemanticNotification {
                 kind: crate::protocol::SemanticNotificationKind::Custom,
-                title: format!("orçamento {}: {verb} {threshold}%", budget.name),
+                title: msg.fmt(lang, &[&budget.name, &threshold]),
                 body: None,
                 sound: None,
                 agent: None,
@@ -638,7 +644,9 @@ mod tests {
         let mut snap = snapshot(AgentStatus::Working, 1, 1);
         snap.agents = vec![agent_with_context("pane-1", 600, Some("claude"))];
         assert_eq!(
-            with_override.context_alerts(&snap, &config).len(),
+            with_override
+                .context_alerts(&snap, &config, crate::i18n::Language::En)
+                .len(),
             1,
             "60% crosses claude's 50% override even though the global compact_at is 80%"
         );
@@ -648,7 +656,7 @@ mod tests {
         other_agent_snap.agents = vec![agent_with_context("pane-2", 600, Some("codex"))];
         assert!(
             without_override
-                .context_alerts(&other_agent_snap, &config)
+                .context_alerts(&other_agent_snap, &config, crate::i18n::Language::En)
                 .is_empty(),
             "60% stays under the global 80% compact_at for an agent without an override"
         );
@@ -693,21 +701,37 @@ mod tests {
 
         let mut presentation = EndpointAgentPresentation::default();
         let warn_70 = snapshot_with_budgets(vec![budget("claude-mensal", Warn, Some(70))]);
-        let alerts = presentation.budget_alerts(&warn_70);
+        let alerts = presentation.budget_alerts(&warn_70, crate::i18n::Language::En);
         assert_eq!(alerts.len(), 1);
 
         // Same threshold again: no repeat.
-        assert!(presentation.budget_alerts(&warn_70).is_empty());
+        assert!(presentation
+            .budget_alerts(&warn_70, crate::i18n::Language::En)
+            .is_empty());
 
         // Crossing a higher threshold re-fires.
         let warn_90 = snapshot_with_budgets(vec![budget("claude-mensal", Exceeded, Some(90))]);
-        assert_eq!(presentation.budget_alerts(&warn_90).len(), 1);
-        assert!(presentation.budget_alerts(&warn_90).is_empty());
+        assert_eq!(
+            presentation
+                .budget_alerts(&warn_90, crate::i18n::Language::En)
+                .len(),
+            1
+        );
+        assert!(presentation
+            .budget_alerts(&warn_90, crate::i18n::Language::En)
+            .is_empty());
 
         // Dropping back to Ok clears the dedupe state, so crossing 70 again re-fires.
         let back_to_ok = snapshot_with_budgets(vec![budget("claude-mensal", Ok, None)]);
-        assert!(presentation.budget_alerts(&back_to_ok).is_empty());
-        assert_eq!(presentation.budget_alerts(&warn_70).len(), 1);
+        assert!(presentation
+            .budget_alerts(&back_to_ok, crate::i18n::Language::En)
+            .is_empty());
+        assert_eq!(
+            presentation
+                .budget_alerts(&warn_70, crate::i18n::Language::En)
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -719,7 +743,14 @@ mod tests {
             budget("claude-mensal", Warn, Some(70)),
             budget("reviewer-3h", Warn, Some(70)),
         ]);
-        assert_eq!(presentation.budget_alerts(&both).len(), 2);
-        assert!(presentation.budget_alerts(&both).is_empty());
+        assert_eq!(
+            presentation
+                .budget_alerts(&both, crate::i18n::Language::En)
+                .len(),
+            2
+        );
+        assert!(presentation
+            .budget_alerts(&both, crate::i18n::Language::En)
+            .is_empty());
     }
 }

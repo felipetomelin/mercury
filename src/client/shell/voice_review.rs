@@ -5,6 +5,7 @@ use super::voice_draft::{
     append_transcript, Completion, DictationId, LocalDraftTarget, VoiceDraft,
 };
 use super::*;
+use crate::i18n::{Language, Msg};
 use crate::raw_input::RawInputEvent;
 use crate::voice_dictation::{DictationBackend, DictationUnavailable};
 use crossterm::event::KeyEventKind;
@@ -49,14 +50,15 @@ pub(super) struct VoiceReview {
 /// Boot ID, projection revision and `(pane_id, terminal_id)` pairs.
 type OwnedVoiceTargets = (String, u64, Vec<(String, String)>);
 
-const UNAVAILABLE_PLATFORM: &str = "Ditado indisponível nesta plataforma";
-
 /// The real backend exists only on macOS; other platforms report it as unavailable.
 pub(super) fn system_backend(
     supported: bool,
+    lang: Language,
 ) -> Result<Box<dyn DictationBackend>, DictationUnavailable> {
     if !supported {
-        return Err(DictationUnavailable(UNAVAILABLE_PLATFORM.into()));
+        return Err(DictationUnavailable(
+            Msg::VoiceUnavailablePlatform.text(lang).into(),
+        ));
     }
     #[cfg(all(target_os = "macos", not(test)))]
     {
@@ -240,19 +242,20 @@ impl ClientShellState {
     }
 
     fn start_dictation(&mut self) -> Result<(), String> {
+        let lang = self.config.language;
         if !self.config.voice.enabled {
-            return Err("Ditado desligado: defina enabled = true em [voice]".into());
+            return Err(Msg::VoiceDisabled.text(lang).into());
         }
         if self.active_endpoint_id != ClientEndpointId::Local {
-            return Err("Ditado indisponível em endpoint remoto".into());
+            return Err(Msg::VoiceRemote.text(lang).into());
         }
         if self.voice_review.backend.is_none() {
             self.voice_review.backend =
-                Some(system_backend(cfg!(target_os = "macos")).map_err(|err| err.0)?);
+                Some(system_backend(cfg!(target_os = "macos"), lang).map_err(|err| err.0)?);
         }
         let (boot_id, revision, panes) = self
             .owned_voice_targets()
-            .ok_or("Ditado indisponível: sem terminal local identificado")?;
+            .ok_or(Msg::VoiceNoTerminal.text(lang))?;
         let identities: Vec<VoicePaneIdentity<'_>> = panes
             .iter()
             .map(|(pane_id, terminal_id)| VoicePaneIdentity {
@@ -268,7 +271,7 @@ impl ClientShellState {
                 revision,
                 panes: &identities,
             })
-            .ok_or("Ditado indisponível agora: feche o painel aberto ou conclua o rascunho de outro terminal")?;
+            .ok_or(Msg::VoiceBusy.text(lang))?;
         self.voice_review.notice = None;
         let config = self.config.voice.clone();
         let started = self
@@ -296,12 +299,10 @@ impl ClientShellState {
         if !review.core.stop(id) {
             return;
         }
-        let stopped = review
-            .backend
-            .as_mut()
-            .map_or(Err("Sem captura de áudio".to_owned()), |backend| {
-                backend.stop(id.raw())
-            });
+        let stopped = review.backend.as_mut().map_or(
+            Err(Msg::VoiceNoCapture.text(self.config.language).to_owned()),
+            |backend| backend.stop(id.raw()),
+        );
         if let Err(message) = stopped {
             review.abort(id);
             review.notice = Some(message);
@@ -347,12 +348,15 @@ impl ClientShellState {
                     );
                     match self.complete_voice_review(id, text, targets) {
                         Completion::Empty => {
-                            self.voice_review.notice = Some("Nada foi reconhecido".into());
+                            self.voice_review.notice = Some(
+                                Msg::VoiceNothingRecognized
+                                    .text(self.config.language)
+                                    .into(),
+                            );
                         }
                         Completion::UnsafeText => {
-                            self.voice_review.notice = Some(
-                                "Transcrição descartada: contém caracteres de controle".into(),
-                            );
+                            self.voice_review.notice =
+                                Some(Msg::VoiceDiscardedControl.text(self.config.language).into());
                         }
                         Completion::Appended | Completion::Recoverable { .. } => {
                             self.voice_review.notice = None;
@@ -362,7 +366,8 @@ impl ClientShellState {
                 }
                 Err(message) => {
                     self.voice_review.abort(id);
-                    self.voice_review.notice = Some(format!("Falha na transcrição: {message}"));
+                    self.voice_review.notice =
+                        Some(Msg::VoiceTranscriptionFailed.fmt(self.config.language, &[&message]));
                 }
             }
         }
@@ -439,21 +444,16 @@ impl VoiceReview {
         rows: u16,
         palette: &Palette,
         stop_hint: &str,
+        lang: Language,
     ) -> Option<FrameData> {
         use ratatui::widgets::{Paragraph, Widget, Wrap};
 
         let phase = match self.phase() {
             VoiceReviewPhase::Closed => return None,
-            VoiceReviewPhase::Recording => {
-                format!("● Gravando (microfone ativo). {stop_hint} para, Esc cancela")
-            }
-            VoiceReviewPhase::Transcribing => "Transcrevendo. Esc cancela".to_owned(),
-            VoiceReviewPhase::Review => {
-                format!("Revisão. Enter acrescenta linha, {stop_hint} grava de novo, Esc fecha")
-            }
-            VoiceReviewPhase::Recovered => {
-                "Recuperado (destino indisponível). Esc fecha".to_owned()
-            }
+            VoiceReviewPhase::Recording => Msg::VoicePhaseRecording.fmt(lang, &[&stop_hint]),
+            VoiceReviewPhase::Transcribing => Msg::VoicePhaseTranscribing.text(lang).to_owned(),
+            VoiceReviewPhase::Review => Msg::VoicePhaseReview.fmt(lang, &[&stop_hint]),
+            VoiceReviewPhase::Recovered => Msg::VoicePhaseRecovered.text(lang).to_owned(),
         };
         let recording = self.phase() == VoiceReviewPhase::Recording;
         let (target, editor) = self.draft.as_ref().expect("open draft");
@@ -463,7 +463,7 @@ impl VoiceReview {
             buffer.set_stringn(
                 0,
                 0,
-                format!("Rascunho de voz: {phase}"),
+                Msg::VoiceDraftTitle.fmt(lang, &[&phase]),
                 cols as usize,
                 Style::default().fg(if recording {
                     palette.red
@@ -474,16 +474,16 @@ impl VoiceReview {
         }
         if rows > 1 && cols > 0 {
             let copy_hint = if self.copyable_text().is_some() {
-                "F6: Copiar rascunho · "
+                Msg::VoiceCopyHint.text(lang)
             } else {
                 ""
             };
             buffer.set_stringn(
                 0,
                 1,
-                format!(
-                    "{copy_hint}{}/{} (não enviado)",
-                    target.workspace_id, target.terminal_id
+                Msg::VoiceTargetLine.fmt(
+                    lang,
+                    &[&copy_hint, &target.workspace_id, &target.terminal_id],
                 ),
                 cols as usize,
                 Style::default(),

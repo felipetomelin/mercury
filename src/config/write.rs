@@ -4,6 +4,7 @@ pub(crate) enum ConfigEdit<'a> {
     StatusIndicators(super::StatusIndicatorStyle),
     Sound(bool),
     ToastDelivery(super::ToastDelivery),
+    Language(crate::i18n::Language),
 }
 
 impl ConfigEdit<'_> {
@@ -13,6 +14,7 @@ impl ConfigEdit<'_> {
             Self::StatusIndicators(_) => "status indicators",
             Self::Sound(_) => "sound setting",
             Self::ToastDelivery(_) => "toast setting",
+            Self::Language(_) => "interface language",
         }
     }
 
@@ -28,6 +30,12 @@ impl ConfigEdit<'_> {
                 "ui",
                 "status_indicators",
                 &format!("\"{}\"", style.as_str()),
+            ),
+            Self::Language(language) => super::upsert_section_value(
+                content,
+                "ui",
+                "language",
+                &format!("\"{}\"", language.as_str()),
             ),
             Self::Sound(enabled) => {
                 super::upsert_section_bool(content, "ui.sound", "enabled", enabled)
@@ -77,6 +85,18 @@ pub(crate) fn write_edit(edit: ConfigEdit<'_>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choosing_a_language_persists_it_in_the_ui_section() {
+        let written =
+            ConfigEdit::Language(crate::i18n::Language::PtBr).apply("[ui]\nsidebar_width = 30\n");
+        let parsed: toml::Value = toml::from_str(&written).unwrap();
+        assert_eq!(parsed["ui"]["language"].as_str(), Some("pt-BR"));
+        assert_eq!(parsed["ui"]["sidebar_width"].as_integer(), Some(30));
+        let created = ConfigEdit::Language(crate::i18n::Language::En).apply("");
+        let parsed: toml::Value = toml::from_str(&created).unwrap();
+        assert_eq!(parsed["ui"]["language"].as_str(), Some("en"));
+    }
 
     #[test]
     fn choosing_mercury_theme_persists_name_and_disables_auto_switch() {

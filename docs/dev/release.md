@@ -121,3 +121,13 @@ feed is a separate change.
   so like the binary hash it guards corruption, not a compromised GitHub
   account. Never published from here: the workflow only adds the assets to the
   DRAFT release.
+
+## Visible change: interface language defaults to English
+
+The TUI and CLI now follow `[ui] language = "en" | "pt-BR"`. Config files
+written before this setting existed have no `[ui] language`, so those users see
+English after upgrading; the previous Portuguese texts are kept word for word
+under `language = "pt-BR"`. Mention it in the release notes and point to
+`mercury config language`, the language tab in the settings overlay, or
+`docs/dev/i18n.md`. Machine consumed output (JSON keys, error codes, API error
+messages) does not change with the language.

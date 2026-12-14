@@ -11,6 +11,7 @@ use crate::api::schema::{
     AgentStartParams, EmptyParams, HistoryResolveParams, HistorySearchParams, Method,
     PaneRightClickTarget, PaneSplitParams, Request, SplitDirection, WorkspaceCreateParams,
 };
+use crate::i18n::Msg;
 
 static NEXT_HISTORY_AGENT: AtomicU32 = AtomicU32::new(0);
 const START_RETRY_WINDOW: Duration = Duration::from_secs(3);
@@ -95,6 +96,7 @@ fn search(args: &[String]) -> io::Result<i32> {
         return super::print_response(&response);
     }
     if let Some(hits) = response["result"]["hits"].as_array() {
+        let lang = crate::i18n::configured_language();
         for hit in hits {
             let provider = hit["provider"].as_str().unwrap_or("?");
             let session = hit["session_id"].as_str().unwrap_or("?");
@@ -104,11 +106,11 @@ fn search(args: &[String]) -> io::Result<i32> {
             let title = hit["title"]
                 .as_str()
                 .filter(|title| !title.trim().is_empty())
-                .unwrap_or("Conversa sem título");
+                .unwrap_or_else(|| Msg::HistoryUntitled.text(lang));
             println!("{title}  · {provider}  {date}  {cwd}\n  {session}  {snippet}");
         }
         if hits.is_empty() {
-            println!("Nenhuma conversa encontrada");
+            println!("{}", Msg::HistoryNone.text(lang));
         }
         return Ok(0);
     }
@@ -135,7 +137,10 @@ fn open(args: &[String]) -> io::Result<i32> {
         return super::print_response(&response);
     }
     let pane = response["result"]["pane_id"].as_str().unwrap_or("?");
-    println!("Sessão reaberta no pane {pane}");
+    println!(
+        "{}",
+        Msg::HistoryReopened.fmt(crate::i18n::configured_language(), &[&pane])
+    );
     Ok(0)
 }
 

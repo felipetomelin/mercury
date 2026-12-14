@@ -2610,7 +2610,7 @@ fn usage_with_context_permille(permille: u16) -> crate::protocol::ClientShellAge
 
 #[test]
 fn context_crossing_80_percent_fires_a_toast_once_until_it_drops_and_recrosses() {
-    let mut config = ClientShellConfig::from_config(&Config::default());
+    let mut config = pt_config();
     config.toast_delivery = crate::config::ToastDelivery::Mercury;
     let mut state = ClientShellState::new(config);
 

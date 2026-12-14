@@ -995,6 +995,28 @@ mod tests {
     }
 
     #[test]
+    fn load_live_config_applies_the_ui_language() {
+        let loaded = load_live_config_from_str("[ui]\nlanguage = \"pt-BR\"\n").unwrap();
+        assert_eq!(loaded.config.ui.language, crate::i18n::Language::PtBr);
+        assert!(loaded.invalid_sections.is_empty());
+
+        let default = load_live_config_from_str("[ui]\nsidebar_width = 30\n").unwrap();
+        assert_eq!(default.config.ui.language, crate::i18n::Language::En);
+    }
+
+    #[test]
+    fn load_live_config_marks_ui_invalid_for_an_unknown_language() {
+        let loaded = load_live_config_from_str("[ui]\nlanguage = \"fr\"\n").unwrap();
+        assert_eq!(loaded.invalid_sections, vec!["ui"]);
+        assert_eq!(loaded.config.ui.language, crate::i18n::Language::En);
+        assert!(
+            loaded.diagnostics.iter().any(|d| d.contains("language")),
+            "{:?}",
+            loaded.diagnostics
+        );
+    }
+
+    #[test]
     fn load_live_config_parses_session_section() {
         let loaded = load_live_config_from_str(
             r#"

@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::Msg;
 use crossterm::event::KeyCode;
 use ratatui::{
     buffer::Buffer,
@@ -27,17 +28,21 @@ pub(super) fn render(
         return;
     }
     let palette = &config.palette;
+    let lang = config.language;
     let mut lines = vec![
-        "Knowledge · memória local".to_owned(),
-        "/ buscar  Enter fonte  ↑↓ selecionar  r status  q sair".into(),
-        format!(
-            "Busca: {}{}",
-            state.query,
-            if state.loading {
-                " (carregando…)"
-            } else {
-                ""
-            }
+        Msg::KnowledgeTitle.text(lang).to_owned(),
+        Msg::KnowledgeHint.text(lang).into(),
+        Msg::SearchLabel.fmt(
+            lang,
+            &[&format!(
+                "{}{}",
+                state.query,
+                if state.loading {
+                    format!(" {}", Msg::LoadingParen.text(lang))
+                } else {
+                    String::new()
+                }
+            )],
         ),
     ];
     if let Some(e) = &state.error {
@@ -46,11 +51,13 @@ pub(super) fn render(
     if let Some(hits) = state.data["hits"].as_array() {
         if state.detail {
             if let Some(hit) = hits.get(state.selected) {
-                lines.push(format!(
-                    "Fonte: {} · {} · revisão {}",
-                    hit["path"].as_str().unwrap_or("?"),
-                    hit["status"].as_str().unwrap_or("?"),
-                    state.data["revision"].as_str().unwrap_or("?")
+                lines.push(Msg::KnowledgeSource.fmt(
+                    lang,
+                    &[
+                        &hit["path"].as_str().unwrap_or("?"),
+                        &hit["status"].as_str().unwrap_or("?"),
+                        &state.data["revision"].as_str().unwrap_or("?"),
+                    ],
                 ));
                 lines.push(hit["text"].as_str().unwrap_or("").into());
             }
@@ -65,75 +72,78 @@ pub(super) fn render(
             }
         }
         if hits.is_empty() {
-            lines.push(
-                "Nenhuma fonte encontrada · adicione notas ao vault e indexe novamente".into(),
-            );
+            lines.push(Msg::KnowledgeNoSources.text(lang).into());
         }
     } else if state.data["enabled"] == false {
-        lines.push("Memória desativada · configure [knowledge] para começar".into());
+        lines.push(Msg::KnowledgeDisabled.text(lang).into());
     } else if let Some(index) = state.data["index"].as_object() {
-        lines.push("Memória local ativa".into());
+        lines.push(Msg::KnowledgeActive.text(lang).into());
         if let Some(sources) = state.data["checkpoints"]["sources"].as_u64() {
-            lines.push(format!(
-                "Sessões registradas: {sources} · bloqueadas: {}",
-                state.data["checkpoints"]["blocked_sources"]
-                    .as_u64()
-                    .unwrap_or(0)
-            ));
+            lines.push(
+                Msg::KnowledgeSessions.fmt(
+                    lang,
+                    &[
+                        &sources,
+                        &state.data["checkpoints"]["blocked_sources"]
+                            .as_u64()
+                            .unwrap_or(0),
+                    ],
+                ),
+            );
         }
         if let Some(automation) = state.data["automation"].as_object() {
             let state_label = if automation.get("enabled").and_then(|v| v.as_bool()) != Some(true) {
-                "pausada"
+                Msg::KnowledgeAutoPaused
             } else if automation.get("worker_running").and_then(|v| v.as_bool()) == Some(false) {
-                "monitor indisponível · consulte knowledge doctor"
+                Msg::KnowledgeAutoMonitorDown
             } else if automation.get("external_allowed").and_then(|v| v.as_bool()) != Some(true) {
-                "indexação local · modelos aguardam configuração"
+                Msg::KnowledgeAutoLocalOnly
             } else {
                 match state.data["automation"]["state"]["runtime"]["state"].as_str() {
-                    Some("error") => "atenção: consulte o diagnóstico abaixo",
-                    Some("watching") => "ativa · observando notas e checkpoints registrados",
-                    _ => "iniciando ou processando",
+                    Some("error") => Msg::KnowledgeAutoError,
+                    Some("watching") => Msg::KnowledgeAutoWatching,
+                    _ => Msg::KnowledgeAutoStarting,
                 }
             };
-            lines.push(format!("Automação: {state_label}"));
+            lines.push(Msg::KnowledgeAutomation.fmt(lang, &[&state_label.text(lang)]));
             let captures = &state.data["automation"]["state"]["captures"];
-            lines.push(format!(
-                "Capturas: {} concluídas · {} pendentes · {} falhas",
-                captures["done"].as_u64().unwrap_or(0),
-                captures["queued"].as_u64().unwrap_or(0)
-                    + captures["published"].as_u64().unwrap_or(0),
-                captures["failed"].as_u64().unwrap_or(0)
+            lines.push(Msg::KnowledgeCaptures.fmt(
+                lang,
+                &[
+                    &captures["done"].as_u64().unwrap_or(0),
+                    &(captures["queued"].as_u64().unwrap_or(0)
+                        + captures["published"].as_u64().unwrap_or(0)),
+                    &captures["failed"].as_u64().unwrap_or(0),
+                ],
             ));
             if let Some(error) = state.data["automation"]["state"]["runtime"]["error"].as_str() {
                 lines.push(error.into());
             }
             if let Some(error) = state.data["automation"]["state"]["graph"]["error"].as_str() {
-                lines.push(format!("GraphRAG aguardando recuperação: {error}"));
+                lines.push(Msg::KnowledgeGraphWaiting.fmt(lang, &[&error]));
             }
         }
         for (key, label) in [
-            ("notes", "Notas"),
-            ("chunks", "Trechos"),
-            ("relations", "Relações explícitas"),
-            ("entities", "Entidades"),
-            ("inferred_relations", "Relações inferidas"),
-            ("summaries", "Resumos"),
+            ("notes", Msg::KnowledgeNotes),
+            ("chunks", Msg::KnowledgeChunks),
+            ("relations", Msg::KnowledgeRelations),
+            ("entities", Msg::KnowledgeEntities),
+            ("inferred_relations", Msg::KnowledgeInferred),
+            ("summaries", Msg::KnowledgeSummaries),
         ] {
             lines.push(format!(
-                "{label}: {}",
+                "{}: {}",
+                label.text(lang),
                 index.get(key).and_then(|v| v.as_u64()).unwrap_or(0)
             ));
         }
         if index.get("notes").and_then(|v| v.as_u64()) == Some(0) {
-            lines.push(
-                "Vault vazio · adicione notas ou conclua uma sessão para capturar aprendizados"
-                    .into(),
-            );
+            lines.push(Msg::KnowledgeEmptyVault.text(lang).into());
         }
     } else if state.loading {
-        lines.push("Consultando memória…".into());
+        lines.push(Msg::KnowledgeQuerying.text(lang).into());
     } else {
-        lines.push("r consulta status · / busca nas fontes locais".into());
+        lines.push(Msg::KnowledgeIdle.text(lang).into());
     }
     let styled: Vec<ratatui::text::Line> = lines
         .iter()

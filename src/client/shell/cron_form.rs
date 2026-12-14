@@ -1,27 +1,46 @@
 //! Guided cron editor. Persistence and occurrence previews belong to the server.
 use super::*;
 use crate::api::schema::{CronJobDefinition, CronPreviewParams, Method};
+use crate::i18n::{Language, Msg};
 use mercury_cron::JobTarget;
 use ratatui::{
     style::Modifier,
     widgets::{Clear, Widget},
 };
 
-const PRESETS: &[&str] = &[
-    "Dias úteis",
-    "Diariamente",
-    "Semanalmente",
-    "Mensalmente",
-    "A cada intervalo",
-    "Daqui a… (uma vez)",
-    "Data e hora (uma vez)",
-    "Avançado · expressão",
+const PRESETS: &[Msg] = &[
+    Msg::CronPresetWeekdays,
+    Msg::CronPresetDaily,
+    Msg::CronPresetWeekly,
+    Msg::CronPresetMonthly,
+    Msg::CronPresetInterval,
+    Msg::CronPresetIn,
+    Msg::CronPresetDateTime,
+    Msg::CronPresetAdvanced,
 ];
-const TARGETS: &[&str] = &[
-    "Claude · segundo plano",
-    "Codex · segundo plano",
-    "Painel existente",
-    "Programa local",
+const TARGETS: &[Msg] = &[
+    Msg::CronTargetClaude,
+    Msg::CronTargetCodex,
+    Msg::CronTargetPane,
+    Msg::CronTargetProgram,
+];
+const DAYS_SHORT: [Msg; 7] = [
+    Msg::CronDaySun,
+    Msg::CronDayMon,
+    Msg::CronDayTue,
+    Msg::CronDayWed,
+    Msg::CronDayThu,
+    Msg::CronDayFri,
+    Msg::CronDaySat,
+];
+const DAYS_FULL: [Msg; 7] = [
+    Msg::CronDayFullSun,
+    Msg::CronDayFullMon,
+    Msg::CronDayFullTue,
+    Msg::CronDayFullWed,
+    Msg::CronDayFullThu,
+    Msg::CronDayFullFri,
+    Msg::CronDayFullSat,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +69,7 @@ pub(super) enum Field {
 
 #[derive(Debug)]
 pub(super) struct CronForm {
+    lang: Language,
     generation: String,
     pub job_id: Option<String>,
     original: Option<CronJobDefinition>,
@@ -78,8 +98,10 @@ impl CronForm {
         workspace_dir: String,
         panes: Vec<(String, String)>,
         edit: Option<(String, CronJobDefinition)>,
+        lang: Language,
     ) -> Self {
         let mut form = Self {
+            lang,
             generation: format!(
                 "{}-{}",
                 std::process::id(),
@@ -244,22 +266,22 @@ impl CronForm {
                 .parse::<u32>()
                 .ok()
                 .filter(|n| *n >= min && *n <= max)
-                .ok_or_else(|| format!("Valor deve estar entre {min} e {max}"))
+                .ok_or_else(|| Msg::CronErrValueRange.fmt(self.lang, &[&min, &max]))
         };
         let clock = || -> Result<(u32, u32), String> {
             let Some((h, m)) = self.value(Field::Time).split_once(':') else {
-                return Err("Horário deve ser HH:MM".into());
+                return Err(Msg::CronErrTimeFormat.text(self.lang).into());
             };
             let h = h
                 .parse::<u32>()
                 .ok()
                 .filter(|h| *h < 24)
-                .ok_or("Hora inválida")?;
+                .ok_or(Msg::CronErrHour.text(self.lang))?;
             let m = m
                 .parse::<u32>()
                 .ok()
                 .filter(|m| *m < 60)
-                .ok_or("Minuto inválido")?;
+                .ok_or(Msg::CronErrMinute.text(self.lang))?;
             Ok((h, m))
         };
         Ok(match self.preset {
@@ -277,7 +299,7 @@ impl CronForm {
                     .map(|(i, _)| i.to_string())
                     .collect::<Vec<_>>();
                 if days.is_empty() {
-                    return Err("Selecione ao menos um dia".into());
+                    return Err(Msg::CronErrNoDays.text(self.lang).into());
                 }
                 format!("{m} {h} * * {}", days.join(","))
             }
@@ -298,7 +320,7 @@ impl CronForm {
                 clock()?;
                 let offset = self.value(Field::Offset);
                 if offset.is_empty() {
-                    return Err("Aguarde a consulta do fuso do servidor".into());
+                    return Err(Msg::CronErrWaitOffset.text(self.lang).into());
                 }
                 format!(
                     "{}T{}:00{}",
@@ -321,17 +343,17 @@ impl CronForm {
     pub fn definition(&self) -> Result<CronJobDefinition, String> {
         let name = self.value(Field::Name).trim();
         if name.is_empty() || name.len() > 120 {
-            return Err("Nome deve ter 1–120 bytes".into());
+            return Err(Msg::CronErrName.text(self.lang).into());
         }
         let schedule = self.schedule()?;
         let offset = self.value(Field::Offset);
         if offset.is_empty() {
-            return Err("Aguarde a consulta do fuso ou informe +HH:MM/-HH:MM".into());
+            return Err(Msg::CronErrWaitOrOffset.text(self.lang).into());
         }
         mercury_cron::job::parse_utc_offset(offset)?;
         let prompt = self.value(Field::Prompt).trim().to_string();
         if self.kind != 3 && prompt.is_empty() {
-            return Err("Escreva a instrução da tarefa".into());
+            return Err(Msg::CronErrPrompt.text(self.lang).into());
         }
         let address = self.value(Field::Address).trim().to_string();
         let target = match self.kind {
@@ -382,7 +404,7 @@ impl CronForm {
             }
             2 => {
                 if !self.panes.iter().any(|(id, _)| id == &address) {
-                    return Err("Selecione um painel existente".into());
+                    return Err(Msg::CronErrPane.text(self.lang).into());
                 }
                 JobTarget::Pane {
                     pane_id: address,
@@ -391,7 +413,7 @@ impl CronForm {
             }
             _ => {
                 if !std::path::Path::new(&address).is_absolute() {
-                    return Err("Programa deve ter caminho absoluto".into());
+                    return Err(Msg::CronErrProgram.text(self.lang).into());
                 }
                 let input = self.value(Field::Args);
                 let args = if let Some(CronJobDefinition {
@@ -423,7 +445,7 @@ impl CronForm {
             self.value(Field::Directory).trim()
         };
         if !directory.is_empty() && !std::path::Path::new(directory).is_absolute() {
-            return Err("Diretório deve ser absoluto".into());
+            return Err(Msg::CronErrDirectory.text(self.lang).into());
         }
         let timeout = if self.value(Field::Timeout).trim().is_empty() {
             None
@@ -433,7 +455,7 @@ impl CronForm {
                     .parse::<u64>()
                     .ok()
                     .filter(|n| *n > 0)
-                    .ok_or("Timeout deve ser número positivo em segundos")?,
+                    .ok_or(Msg::CronErrTimeout.text(self.lang))?,
             )
         };
         let mut definition = self.original.clone().unwrap_or(CronJobDefinition {
@@ -484,60 +506,73 @@ impl CronForm {
     }
     fn label(&self, field: Field) -> &'static str {
         match field {
-            Field::Name => "Nome",
-            Field::Preset => "Agenda · ← → selecionar",
-            Field::Number => "Quantidade",
-            Field::Unit => "Unidade · ← →",
-            Field::Date => "Data · AAAA-MM-DD",
-            Field::Time => "Horário · HH:MM",
-            Field::Days => "Dias · ← → mover, Espaço marcar",
-            Field::MonthDay => "Dia do mês · 1 a 31",
-            Field::Raw => "Expressão avançada · cron, every ou RFC3339",
-            Field::Offset => "Fuso UTC fixo · +HH:MM/-HH:MM (sem ajuste de verão)",
-            Field::Kind => "Executar com · ← → selecionar",
+            Field::Name => Msg::CronLabelName,
+            Field::Preset => Msg::CronLabelPreset,
+            Field::Number => Msg::CronLabelNumber,
+            Field::Unit => Msg::CronLabelUnit,
+            Field::Date => Msg::CronLabelDate,
+            Field::Time => Msg::CronLabelTime,
+            Field::Days => Msg::CronLabelDays,
+            Field::MonthDay => Msg::CronLabelMonthDay,
+            Field::Raw => Msg::CronLabelRaw,
+            Field::Offset => Msg::CronLabelOffset,
+            Field::Kind => Msg::CronLabelKind,
             Field::Address => {
                 if self.kind == 2 {
-                    "Painel · ← → selecionar"
+                    Msg::CronLabelAddressPane
                 } else {
-                    "Programa · caminho absoluto"
+                    Msg::CronLabelAddressProgram
                 }
             }
-            Field::Args => "Argumentos · um por linha; Alt+Enter nova linha",
-            Field::Prompt => "Instrução · Alt+Enter nova linha; texto longo é rolável",
-            Field::DirectoryMode => "Diretório · ← → selecionar",
-            Field::Directory => "Caminho absoluto",
-            Field::Timeout => "Timeout em segundos · vazio usa padrão",
-            Field::Enabled => "Estado inicial · ← → alterar",
+            Field::Args => Msg::CronLabelArgs,
+            Field::Prompt => Msg::CronLabelPrompt,
+            Field::DirectoryMode => Msg::CronLabelDirectoryMode,
+            Field::Directory => Msg::CronLabelDirectory,
+            Field::Timeout => Msg::CronLabelTimeout,
+            Field::Enabled => Msg::CronLabelEnabled,
             Field::Review => {
                 if self.reviewing {
-                    "Salvar agendamento"
+                    Msg::CronLabelSave
                 } else {
-                    "Revisar agendamento"
+                    Msg::CronLabelReview
                 }
             }
             Field::Cancel => {
                 if self.reviewing {
-                    "Voltar ao formulário"
+                    Msg::CronLabelBack
                 } else {
-                    "Cancelar"
+                    Msg::CronLabelCancel
                 }
             }
         }
+        .text(self.lang)
     }
     fn display(&self, field: Field) -> String {
         match field {
-            Field::Preset => PRESETS[self.preset].into(),
-            Field::Kind => TARGETS[self.kind].into(),
-            Field::Unit => if self.unit == 0 { "minutos" } else { "horas" }.into(),
+            Field::Preset => PRESETS[self.preset].text(self.lang).into(),
+            Field::Kind => TARGETS[self.kind].text(self.lang).into(),
+            Field::Unit => if self.unit == 0 {
+                Msg::CronUnitMinutes
+            } else {
+                Msg::CronUnitHours
+            }
+            .text(self.lang)
+            .into(),
             Field::DirectoryMode => {
                 if self.directory_mode == 0 {
-                    format!("Workspace atual · {}", self.workspace_dir)
+                    Msg::CronDirCurrentWorkspace.fmt(self.lang, &[&self.workspace_dir])
                 } else {
-                    "Caminho personalizado".into()
+                    Msg::CronDirCustom.text(self.lang).into()
                 }
             }
-            Field::Enabled => if self.enabled { "Ativo" } else { "Pausado" }.into(),
-            Field::Days => ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]
+            Field::Enabled => if self.enabled {
+                Msg::CronEnabledOn
+            } else {
+                Msg::CronEnabledOff
+            }
+            .text(self.lang)
+            .into(),
+            Field::Days => DAYS_SHORT
                 .iter()
                 .enumerate()
                 .map(|(i, d)| {
@@ -545,7 +580,7 @@ impl CronForm {
                         "{}{}{}",
                         if i == self.day_cursor { ">" } else { " " },
                         if self.days[i] { "[x]" } else { "[ ]" },
-                        d
+                        d.text(self.lang)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -555,8 +590,10 @@ impl CronForm {
                 .iter()
                 .find(|(id, _)| id == self.value(field))
                 .map(|(id, l)| format!("{l} · {id}"))
-                .unwrap_or_else(|| "← → selecione um painel".into()),
-            Field::Offset if self.value(field).is_empty() => "Consultando fuso do servidor…".into(),
+                .unwrap_or_else(|| Msg::CronSelectPane.text(self.lang).into()),
+            Field::Offset if self.value(field).is_empty() => {
+                Msg::CronQueryingOffset.text(self.lang).into()
+            }
             Field::Review | Field::Cancel => format!("[ {} ]", self.label(field)),
             _ => {
                 if self.focused() == field && !self.reviewing {
@@ -587,6 +624,7 @@ pub(super) fn render(
         return;
     }
     let p = &config.palette;
+    let lang = config.language;
     buffer.set_style(area, Style::default().fg(p.text).bg(p.panel_bg));
     put_text(
         buffer,
@@ -594,12 +632,13 @@ pub(super) fn render(
         area.y,
         area.width - 2,
         if form.reviewing {
-            "Crons · revisar antes de salvar"
+            Msg::CronTitleReview
         } else if form.job_id.is_some() {
-            "Crons · editar agendamento"
+            Msg::CronTitleEdit
         } else {
-            "Crons · novo agendamento"
-        },
+            Msg::CronTitleNew
+        }
+        .text(lang),
         Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
     );
     put_text(
@@ -607,7 +646,7 @@ pub(super) fn render(
         area.x + 1,
         area.y + 1,
         area.width - 2,
-        "Tab/↑↓ campo · ← → opção · Enter avançar · Esc voltar/cancelar",
+        Msg::CronKeysHint.text(lang),
         Style::default().fg(p.subtext0),
     );
     let next_text = if form.preview_key.as_ref() == form.key().ok().as_ref() {
@@ -617,11 +656,11 @@ pub(super) fn render(
             .map(|at| {
                 let offset = mercury_cron::job::parse_utc_offset(form.value(Field::Offset))
                     .unwrap_or(time::UtcOffset::UTC);
-                format!("Próxima: {}", at.to_offset(offset))
+                Msg::CronNext.fmt(lang, &[&at.to_offset(offset)])
             })
-            .unwrap_or_else(|| "Agenda sem próxima ocorrência".into())
+            .unwrap_or_else(|| Msg::CronNoNextOccurrence.text(lang).into())
     } else {
-        "Prévia: consultando agenda e fuso do servidor…".into()
+        Msg::CronPreviewQuerying.text(lang).into()
     };
     put_text(
         buffer,
@@ -635,52 +674,58 @@ pub(super) fn render(
     if form.reviewing {
         if let Ok(d) = form.definition() {
             rows.push((
-                format!(
-                    "Nome: {} · {}",
-                    d.name,
-                    if form.enabled { "ativo" } else { "pausado" }
+                Msg::CronReviewName.fmt(
+                    lang,
+                    &[
+                        &d.name,
+                        &if form.enabled {
+                            Msg::StateActive.text(lang)
+                        } else {
+                            Msg::StatePaused.text(lang)
+                        },
+                    ],
                 ),
                 None,
                 false,
             ));
             rows.push((
-                format!(
-                    "Agenda: {} · UTC {}",
-                    d.schedule,
-                    d.utc_offset.unwrap_or_default()
-                ),
+                Msg::CronReviewSchedule
+                    .fmt(lang, &[&d.schedule, &d.utc_offset.unwrap_or_default()]),
                 None,
                 false,
             ));
-            rows.push((format!("Destino: {}", TARGETS[form.kind]), None, false));
             rows.push((
-                format!(
-                    "Diretório: {}",
-                    d.workdir
+                Msg::CronReviewTarget.fmt(lang, &[&TARGETS[form.kind].text(lang)]),
+                None,
+                false,
+            ));
+            rows.push((
+                Msg::CronReviewDirectory.fmt(
+                    lang,
+                    &[&d.workdir
                         .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "padrão do servidor".into())
+                        .unwrap_or_else(|| Msg::CronReviewServerDefault.text(lang).into())],
                 ),
                 None,
                 false,
             ));
             rows.push((
-                format!(
-                    "Timeout: {}",
-                    d.timeout_seconds
+                Msg::CronReviewTimeout.fmt(
+                    lang,
+                    &[&d.timeout_seconds
                         .map(|n| format!("{n}s"))
-                        .unwrap_or_else(|| "padrão".into())
+                        .unwrap_or_else(|| Msg::Default.text(lang).into())],
                 ),
                 None,
                 false,
             ));
             let text = if form.kind == 3 {
-                format!(
-                    "Programa: {} · argumentos {}",
-                    form.value(Field::Address),
-                    form.value(Field::Args)
+                Msg::CronReviewProgram.fmt(
+                    lang,
+                    &[&form.value(Field::Address), &form.value(Field::Args)],
                 )
             } else {
-                format!("Instrução: {}", form.value(Field::Prompt))
+                Msg::CronReviewPrompt.fmt(lang, &[&form.value(Field::Prompt)])
             };
             for line in wrap_text(&text, (area.width - 4) as usize) {
                 rows.push((line, None, false));
@@ -690,12 +735,7 @@ pub(super) fn render(
     for (i, field) in form.fields().into_iter().enumerate() {
         rows.push((form.label(field).into(), Some(i), true));
         if field == Field::Days {
-            for (n, day) in [
-                "Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado",
-            ]
-            .iter()
-            .enumerate()
-            {
+            for (n, day) in DAYS_FULL.iter().map(|day| day.text(lang)).enumerate() {
                 rows.push((
                     format!(
                         "  {} {} {day}",
@@ -712,7 +752,7 @@ pub(super) fn render(
             }
         }
         if field == Field::Preset && form.focused() == Field::Preset {
-            for (n, label) in PRESETS.iter().enumerate() {
+            for (n, label) in PRESETS.iter().map(|label| label.text(lang)).enumerate() {
                 rows.push((
                     format!("  {} {label}", if n == form.preset { "●" } else { "○" }),
                     Some(200 + n),
@@ -721,7 +761,7 @@ pub(super) fn render(
             }
         }
         if field == Field::Kind && form.focused() == Field::Kind {
-            for (n, label) in TARGETS.iter().enumerate() {
+            for (n, label) in TARGETS.iter().map(|label| label.text(lang)).enumerate() {
                 rows.push((
                     format!("  {} {label}", if n == form.kind { "●" } else { "○" }),
                     Some(300 + n),
@@ -748,10 +788,11 @@ pub(super) fn render(
         if field == Field::Kind {
             rows.push((
                 match form.kind {
-                    0 | 1 => "  Nova execução em segundo plano pela sua conta conectada.",
-                    2 => "  Envia a instrução ao painel escolhido; não abre novo agente.",
-                    _ => "  Executa o arquivo com argumentos separados; não usa shell.",
+                    0 | 1 => Msg::CronKindNoteBackground,
+                    2 => Msg::CronKindNotePane,
+                    _ => Msg::CronKindNoteScript,
                 }
+                .text(lang)
                 .into(),
                 None,
                 false,
@@ -759,13 +800,9 @@ pub(super) fn render(
         }
     }
     if let Some(error) = &form.error {
-        rows.push((format!("Erro: {error}"), None, false));
+        rows.push((Msg::CronErrorLine.fmt(lang, &[error]), None, false));
     }
-    rows.push((
-        "Próximas execuções · horário e offset do servidor:".into(),
-        None,
-        true,
-    ));
+    rows.push((Msg::CronNextRunsHeader.text(lang).into(), None, true));
     if form.preview_key.as_ref() == form.key().ok().as_ref() {
         for at in &form.preview {
             let offset = mercury_cron::job::parse_utc_offset(form.value(Field::Offset))
@@ -777,26 +814,18 @@ pub(super) fn render(
             rows.push((format!("  {text}"), None, false));
         }
     } else {
-        rows.push((
-            "  Pressione Tab/Enter para consultar a prévia atualizada".into(),
-            None,
-            false,
-        ));
+        rows.push((Msg::CronPressTab.text(lang).into(), None, false));
     }
     if form.preset == 3 {
-        rows.push((
-            "  Meses sem o dia escolhido são pulados.".into(),
-            None,
-            false,
-        ));
+        rows.push((Msg::CronMonthsSkipped.text(lang).into(), None, false));
     }
     // Footer is always visible; errors never depend on scrolling to the end.
     let footer = if form.submitting {
-        "Salvando… não feche este formulário"
+        Msg::CronSaving.text(lang)
     } else {
-        form.error.as_deref().unwrap_or(
-            "Ctrl+S revisar/salvar · Esc voltar/cancelar · Alt+Enter nova linha na instrução",
-        )
+        form.error
+            .as_deref()
+            .unwrap_or_else(|| Msg::CronFooterHint.text(lang))
     };
     put_text(
         buffer,
@@ -811,14 +840,14 @@ pub(super) fn render(
         }),
     );
     let primary = if form.reviewing {
-        "[Ctrl+S Salvar]"
+        Msg::CronButtonSave.text(lang)
     } else {
-        "[Ctrl+S Revisar]"
+        Msg::CronButtonReview.text(lang)
     };
     let secondary = if form.reviewing {
-        "[Esc Voltar]"
+        Msg::CronButtonBack.text(lang)
     } else {
-        "[Esc Cancelar]"
+        Msg::CronButtonCancel.text(lang)
     };
     put_text(
         buffer,
@@ -951,7 +980,7 @@ impl ClientShellState {
                     .collect()
             })
             .unwrap_or_default();
-        self.crons_view.form = Some(CronForm::new(cwd, panes, edit));
+        self.crons_view.form = Some(CronForm::new(cwd, panes, edit, self.config.language));
         self.crons_view.error = None;
         self.request_cron_preview(outcome);
         outcome.repaint = true;
@@ -1011,11 +1040,11 @@ impl ClientShellState {
                 f.error = None;
             }
             Err(e) => {
-                f.error = Some(format!("Agenda: {}", e.message));
+                f.error = Some(Msg::CronErrSchedule.fmt(f.lang, &[&e.message]));
                 f.preview_key = None;
             }
             _ => {
-                f.error = Some("Servidor sem suporte à prévia; atualize o Mercury".into());
+                f.error = Some(Msg::CronErrPreviewUnsupported.text(f.lang).into());
             }
         }
     }
@@ -1086,7 +1115,7 @@ impl ClientShellState {
                 return;
             }
             if f.preview_key.as_ref() != f.key().ok().as_ref() {
-                f.error = Some("Aguarde a prévia válida antes de salvar".into());
+                f.error = Some(Msg::CronErrWaitPreview.text(f.lang).into());
                 self.request_cron_preview(outcome);
                 return;
             }
@@ -1107,7 +1136,7 @@ impl ClientShellState {
             ) {
                 if let Some(f) = self.crons_view.form.as_mut() {
                     f.submitting = false;
-                    f.error = Some("Endpoint indisponível".into());
+                    f.error = Some(Msg::CronErrEndpoint.text(f.lang).into());
                 }
             }
             return;
@@ -1251,7 +1280,7 @@ mod tests {
     use super::*;
     #[test]
     fn presets_cover_weekdays_intervals_month_and_absolute_date() {
-        let mut f = CronForm::new("/repo".into(), vec![], None);
+        let mut f = CronForm::new("/repo".into(), vec![], None, Language::PtBr);
         f.set(Field::Offset, "-03:00");
         f.set(Field::Date, "2027-03-10");
         for (preset, expected) in [
@@ -1305,7 +1334,7 @@ mod tests {
     }
     #[test]
     fn invalid_schedules_are_explained_without_creating_a_definition() {
-        let mut f = CronForm::new("/repo".into(), vec![], None);
+        let mut f = CronForm::new("/repo".into(), vec![], None, Language::PtBr);
         f.set(Field::Time, "25:60");
         assert!(f.schedule().unwrap_err().contains("Hora"));
         f.preset = 2;
@@ -1340,7 +1369,12 @@ mod tests {
             repeat_times: Some(3),
             deliver: vec![mercury_cron::Delivery::Local { notify: true }],
         };
-        let mut f = CronForm::new("/repo".into(), vec![], Some(("job-1".into(), d.clone())));
+        let mut f = CronForm::new(
+            "/repo".into(),
+            vec![],
+            Some(("job-1".into(), d.clone())),
+            Language::PtBr,
+        );
         f.set(Field::Raw, "every 2h");
         f.set(Field::Prompt, "new\ninstruction");
         let changed = f.definition().unwrap();
@@ -1372,8 +1406,9 @@ mod tests {
         ] {
             for (w, h) in [(80, 24), (120, 40)] {
                 let mut config = ClientShellConfig::from_config(&Config::default());
+                config.language = Language::PtBr;
                 config.palette = palette.clone();
-                let mut f = CronForm::new("/repo".into(), vec![], None);
+                let mut f = CronForm::new("/repo".into(), vec![], None, Language::PtBr);
                 f.set(Field::Name, "Revisão diária");
                 let mut buffer = Buffer::empty(Rect::new(0, 0, w, h));
                 let mut hits = ShellHitMap::default();
