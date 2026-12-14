@@ -2,6 +2,8 @@ use std::time::{Duration, Instant};
 
 mod agent_view;
 mod agents;
+mod attachments;
+mod attention;
 mod cron;
 mod env;
 mod integrations;
@@ -9,6 +11,7 @@ mod layouts;
 mod learn;
 mod panes;
 pub(crate) mod plugins;
+mod queue;
 pub(super) mod responses;
 mod route;
 mod session;
@@ -1312,6 +1315,10 @@ impl App {
                 );
             }
             Method::SessionSnapshot(_) => return self.handle_session_snapshot(request.id),
+            Method::AttentionGet(_) => return self.handle_attention_get(request.id),
+            Method::AttentionMarkSeen(params) => {
+                return self.handle_attention_mark_seen(request.id, params);
+            }
             Method::WorkspaceList(_) => return self.handle_workspace_list(request.id),
             Method::WorkspaceGet(target) => return self.handle_workspace_get(request.id, target),
             Method::WorkspaceCreate(params) => {
@@ -1461,8 +1468,12 @@ impl App {
                     crate::api::schema::ResponseResult::Ok {},
                 );
             }
+            Method::UsageSnapshot(_) => return self.handle_usage_snapshot(request.id),
             Method::UsageReportStatusline(params) => {
                 return self.handle_usage_report_statusline(request.id, params);
+            }
+            Method::AttachmentStage(params) => {
+                return self.handle_attachment_stage(request.id, params);
             }
             Method::RoutePreview(params) => {
                 return self.handle_route_preview(request.id, params, None)
@@ -1486,6 +1497,11 @@ impl App {
                     "learn inspection requires the headless server",
                 )
             }
+            Method::QueueEnqueue(params) => return self.handle_queue_enqueue(request.id, params),
+            method @ (Method::QueueList(_)
+            | Method::QueuePause(_)
+            | Method::QueueResume(_)
+            | Method::QueueCancel(_)) => return self.handle_queue(request.id, method),
             Method::CronPreview(params) => return self.handle_cron_preview(request.id, params),
             Method::CronAdd(params) => return self.handle_cron_add(request.id, params),
             Method::CronList(_) => return self.handle_cron_list(request.id),

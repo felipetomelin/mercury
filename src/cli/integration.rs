@@ -10,6 +10,7 @@ pub(super) fn run_integration_command(args: &[String]) -> std::io::Result<i32> {
         "install" => integration_install(&args[1..]),
         "uninstall" => integration_uninstall(&args[1..]),
         "status" => integration_status(&args[1..]),
+        "skills" => integration_skills(&args[1..]),
         "help" | "--help" | "-h" => {
             print_integration_help();
             Ok(0)
@@ -230,4 +231,142 @@ fn print_integration_help() {
     eprintln!("  mercury integration uninstall antigravity-cli");
     eprintln!("  mercury integration uninstall grok");
     eprintln!("  mercury integration status [--outdated-only]");
+    eprintln!("  mercury integration skills list [--agent claude|codex]");
+    eprintln!("  mercury integration skills plan <pack> [--agent claude|codex]");
+    eprintln!(
+        "  mercury integration skills install <pack> --yes [--source DIR] [--agent claude|codex]"
+    );
+    eprintln!("  mercury integration skills remove <pack> [--agent claude|codex]");
+}
+
+const SKILLS_USAGE: &str = "usage: mercury integration skills <list|plan|install|remove> [PACK] [--agent claude|codex] [--source DIR] [--yes]";
+
+#[derive(Debug, PartialEq)]
+struct SkillsArgs {
+    action: String,
+    pack: Option<String>,
+    agent: crate::integration::third_party_skills::SkillAgent,
+    source: Option<std::path::PathBuf>,
+    yes: bool,
+}
+
+fn parse_skills_args(args: &[String]) -> Result<SkillsArgs, String> {
+    use crate::integration::third_party_skills::SkillAgent;
+
+    let mut iter = args.iter();
+    let action = iter.next().ok_or_else(|| SKILLS_USAGE.to_string())?.clone();
+    if !matches!(action.as_str(), "list" | "plan" | "install" | "remove") {
+        return Err(SKILLS_USAGE.to_string());
+    }
+    let (mut pack, mut agent, mut source, mut yes) = (None, SkillAgent::Claude, None, false);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--yes" | "-y" => yes = true,
+            "--agent" => {
+                let value = iter.next().ok_or("--agent needs a value")?;
+                agent = SkillAgent::parse(value)
+                    .ok_or_else(|| format!("unsupported agent '{value}' (claude, codex)"))?;
+            }
+            "--source" => {
+                let value = iter.next().ok_or("--source needs a directory")?;
+                source = Some(std::path::PathBuf::from(value));
+            }
+            flag if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
+            value if pack.is_none() => pack = Some(value.to_string()),
+            _ => return Err(SKILLS_USAGE.to_string()),
+        }
+    }
+    if action != "list" && pack.is_none() {
+        return Err(format!("{action} needs a PACK\n{SKILLS_USAGE}"));
+    }
+    if action == "list" && pack.is_some() {
+        return Err(SKILLS_USAGE.to_string());
+    }
+    Ok(SkillsArgs {
+        action,
+        pack,
+        agent,
+        source,
+        yes,
+    })
+}
+
+fn integration_skills(args: &[String]) -> std::io::Result<i32> {
+    use crate::integration::third_party_skills as skills;
+
+    let parsed = match parse_skills_args(args) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            eprintln!("{message}");
+            return Ok(2);
+        }
+    };
+    let env = skills::SkillEnv::resolve(parsed.agent)?;
+    let catalog = skills::pinned_catalog();
+    let pack = parsed.pack.as_deref().unwrap_or_default();
+    let outcome = match parsed.action.as_str() {
+        "list" => Ok(skills::list(&catalog, &env)),
+        "plan" => skills::plan(&catalog, &env, pack).map(|text| vec![text]),
+        "install" => {
+            // Always show what is about to happen; --yes confirms it.
+            skills::plan(&catalog, &env, pack)
+                .map(|text| print!("{text}"))
+                .and_then(|()| match parsed.source {
+                    // A local source is verified by sha256 only, not by commit.
+                    Some(dir) => {
+                        skills::install(&catalog, &env, pack, &skills::LocalDir(dir), parsed.yes)
+                    }
+                    None => skills::HttpFetch::for_catalog(&catalog).and_then(|fetch| {
+                        skills::install(&catalog, &env, pack, &fetch, parsed.yes)
+                    }),
+                })
+        }
+        _ => skills::remove(&env, pack),
+    };
+    match outcome {
+        Ok(lines) => {
+            print_integration_messages(lines);
+            Ok(0)
+        }
+        Err(err) => {
+            eprintln!("{err}");
+            Ok(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod skills_args_tests {
+    use super::*;
+    use crate::integration::third_party_skills::SkillAgent;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn install_requires_pack_source_is_optional_and_defaults_to_unconfirmed() {
+        let remote = parse_skills_args(&args(&["install", "grilling"])).unwrap();
+        assert!(remote.source.is_none() && !remote.yes);
+        assert!(parse_skills_args(&args(&["install", "--source", "/x"])).is_err());
+        let parsed = parse_skills_args(&args(&["install", "grilling", "--source", "/x"])).unwrap();
+        assert!(!parsed.yes);
+        assert_eq!(parsed.agent, SkillAgent::Claude);
+    }
+
+    #[test]
+    fn parses_agent_yes_and_rejects_unknown_input() {
+        let parsed = parse_skills_args(&args(&[
+            "install", "grilling", "--source", "/x", "--agent", "codex", "--yes",
+        ]))
+        .unwrap();
+        assert!(parsed.yes);
+        assert_eq!(parsed.agent, SkillAgent::Codex);
+        assert!(parse_skills_args(&args(&["plan", "x", "--agent", "pi"])).is_err());
+        assert!(parse_skills_args(&args(&["plan", "x", "--bogus"])).is_err());
+        assert!(parse_skills_args(&args(&["plan"])).is_err());
+        assert!(parse_skills_args(&args(&["list", "x"])).is_err());
+        assert!(parse_skills_args(&args(&["nope"])).is_err());
+        assert!(parse_skills_args(&[]).is_err());
+    }
 }

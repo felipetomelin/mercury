@@ -293,12 +293,26 @@ fn read_claude_using(
 
 // Claude's configuration metadata contains the fetch time, not authentication
 // tokens. Never read .credentials.json, auth.json or Keychain entries.
+fn claude_state_path(
+    config_dir: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+    userprofile: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    if let Some(dir) = config_dir {
+        return Some(PathBuf::from(dir).join(".claude.json"));
+    }
+    let home = home
+        .filter(|value| !value.is_empty())
+        .or(userprofile.filter(|value| !value.is_empty()))?;
+    Some(PathBuf::from(home).join(".claude.json"))
+}
+
 fn cached_observation() -> Option<OffsetDateTime> {
-    let path = if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
-        PathBuf::from(dir).join(".claude.json")
-    } else {
-        PathBuf::from(std::env::var_os("HOME")?).join(".claude.json")
-    };
+    let path = claude_state_path(
+        std::env::var_os("CLAUDE_CONFIG_DIR"),
+        std::env::var_os("HOME"),
+        std::env::var_os("USERPROFILE"),
+    )?;
     let metadata = std::fs::symlink_metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
         return None;
@@ -318,6 +332,24 @@ mod tests {
         assert_eq!(read.plan_type.as_deref(), Some("enterprise"));
         assert!(read.limits.is_empty());
         assert!(parse_claude(&json!({"session":{}}), OffsetDateTime::UNIX_EPOCH).is_err());
+    }
+    #[test]
+    fn claude_state_path_falls_back_to_userprofile_when_home_is_missing() {
+        use std::ffi::OsString;
+        let os = |value: &str| Some(OsString::from(value));
+        assert_eq!(
+            claude_state_path(os("cfg"), os("home"), os("profile")),
+            Some(PathBuf::from("cfg").join(".claude.json"))
+        );
+        assert_eq!(
+            claude_state_path(None, os("home"), os("profile")),
+            Some(PathBuf::from("home").join(".claude.json"))
+        );
+        assert_eq!(
+            claude_state_path(None, None, os("profile")),
+            Some(PathBuf::from("profile").join(".claude.json"))
+        );
+        assert_eq!(claude_state_path(None, os(""), None), None);
     }
     #[test]
     fn claude_reported_windows_require_valid_percentages() {

@@ -109,7 +109,7 @@ impl Palette {
     /// Mercury light keeps the same semantic hues against a pale surface.
     pub fn mercury_light() -> Self {
         Self {
-            accent: Color::Rgb(0, 119, 110),
+            accent: Color::Rgb(9, 106, 93),
             panel_bg: Color::Rgb(244, 249, 247),
             sidebar_bg: Color::Reset,
             active_row_bg: Color::Rgb(217, 235, 231),
@@ -121,16 +121,16 @@ impl Palette {
             overlay1: Color::Rgb(74, 105, 113),
             text: Color::Rgb(26, 58, 65),
             subtext0: Color::Rgb(67, 100, 106),
-            mauve: Color::Rgb(119, 91, 170),
-            green: Color::Rgb(31, 129, 92),
-            yellow: Color::Rgb(156, 100, 0),
-            red: Color::Rgb(186, 61, 76),
-            blue: Color::Rgb(31, 100, 166),
-            teal: Color::Rgb(0, 119, 110),
-            peach: Color::Rgb(170, 89, 44),
-            gauge_ok: Color::Rgb(31, 129, 92),
-            gauge_warn: Color::Rgb(156, 100, 0),
-            gauge_crit: Color::Rgb(186, 61, 76),
+            mauve: Color::Rgb(115, 88, 165),
+            green: Color::Rgb(28, 117, 83),
+            yellow: Color::Rgb(122, 82, 0),
+            red: Color::Rgb(179, 38, 47),
+            blue: Color::Rgb(31, 95, 168),
+            teal: Color::Rgb(9, 106, 93),
+            peach: Color::Rgb(160, 83, 42),
+            gauge_ok: Color::Rgb(28, 117, 83),
+            gauge_warn: Color::Rgb(122, 82, 0),
+            gauge_crit: Color::Rgb(179, 38, 47),
         }
     }
 
@@ -922,6 +922,8 @@ pub enum TabBarStatusSegment {
 }
 
 pub struct AppState {
+    /// Conclusões vistas na sessão do servidor; nunca persistidas.
+    pub(crate) attention_seen: crate::attention::SeenCompletions,
     pub terminals:
         std::collections::HashMap<crate::terminal::TerminalId, crate::terminal::TerminalState>,
     /// Terminal ids whose size is currently owned by a direct attach client.
@@ -1154,6 +1156,7 @@ impl AppState {
     /// Create an AppState for testing — no channels, no PTYs.
     pub fn test_new() -> Self {
         Self {
+            attention_seen: Default::default(),
             terminals: std::collections::HashMap::new(),
             direct_attach_resize_locks: std::collections::HashSet::new(),
             pane_id_aliases: std::collections::HashMap::new(),
@@ -1512,6 +1515,30 @@ mod tests {
             (a.max(b), a.min(b))
         };
         (lighter + 0.05) / (darker + 0.05)
+    }
+
+    #[test]
+    fn mercury_light_foregrounds_meet_aa_on_row_backgrounds() {
+        let p = Palette::mercury_light();
+        let foregrounds = [
+            ("text", p.text),
+            ("subtext0", p.subtext0),
+            ("overlay1", p.overlay1),
+            ("accent", p.accent),
+            ("mauve", p.mauve),
+            ("green", p.green),
+            ("yellow", p.yellow),
+            ("red", p.red),
+            ("blue", p.blue),
+            ("teal", p.teal),
+            ("peach", p.peach),
+        ];
+        for (bg_name, bg) in [("panel_bg", p.panel_bg), ("active_row_bg", p.active_row_bg)] {
+            for (name, fg) in foregrounds {
+                let ratio = contrast_ratio(fg, bg);
+                assert!(ratio >= 4.5, "{name} on {bg_name}: {ratio:.2}:1");
+            }
+        }
     }
 
     #[test]

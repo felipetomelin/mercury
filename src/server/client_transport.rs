@@ -1703,19 +1703,22 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    // 64 reads x 25 ms (~1.6 s) exceed the 500 ms timeout in total, while each
+    // gap stays far below it: only a timeout that resets on progress passes,
+    // and CI scheduling jitter of a few hundred ms cannot flip the result.
     fn observer_write_timeout_resets_when_sending_makes_progress() {
         use std::io::Read as _;
 
         let (mut client, mut server, _path) = local_stream_pair("slow-observer");
         server
-            .set_send_timeout(Some(Duration::from_millis(100)))
+            .set_send_timeout(Some(Duration::from_millis(500)))
             .unwrap();
         server.set_nonblocking(true).unwrap();
         let worker = std::thread::spawn(move || {
             assert!(write_framed_bytes(&mut server, &vec![b'x'; 1024 * 1024]));
         });
         client
-            .set_recv_timeout(Some(Duration::from_secs(3)))
+            .set_recv_timeout(Some(Duration::from_secs(10)))
             .unwrap();
         let mut received = 0;
         let mut buffer = [0; 16 * 1024];
@@ -1723,7 +1726,7 @@ mod tests {
             let count = client.read(&mut buffer).unwrap();
             assert_ne!(count, 0, "observer disconnected while making progress");
             received += count;
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(25));
         }
         worker.join().unwrap();
     }

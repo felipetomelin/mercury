@@ -1,6 +1,6 @@
 //! Self-update mechanism.
 //!
-//! Checks the hosted mercury.dev update manifest for newer versions.
+//! Checks the update manifest published with GitHub Releases for newer versions.
 //! Manual `mercury update` downloads and installs the binary.
 //! Background checks only surface availability and release notes.
 //! Uses `curl` as a subprocess for HTTP — no additional Rust HTTP dependencies.
@@ -22,13 +22,31 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::traits::Stream as _;
 use serde::{Deserialize, Deserializer};
 
-const STABLE_UPDATE_MANIFEST_URL: &str = "https://mercury.dev/latest.json";
-const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://mercury.dev/preview.json";
+/// Single point that decides where the update feed lives. Primary source is
+/// GitHub Releases of the project repo. A future alias such as
+/// `mercury.ftomelin.dev` (Cloudflare redirect) would only change this literal;
+/// it is documented in docs/dev/release.md and intentionally not configured.
+/// Never point this at a domain the maintainer does not own: the SHA-256 in the
+/// manifest comes from the same host as the binary URL.
+macro_rules! release_feed_base {
+    () => {
+        "https://github.com/felipetomelin/mercury/releases/latest/download"
+    };
+}
+#[cfg(test)]
+const RELEASE_FEED_BASE: &str = release_feed_base!();
+pub(crate) const STABLE_UPDATE_MANIFEST_URL: &str = concat!(release_feed_base!(), "/latest.json");
+pub(crate) const PREVIEW_UPDATE_MANIFEST_URL: &str = concat!(release_feed_base!(), "/preview.json");
+/// Agent-detection catalog index, published as a flat release asset next to
+/// `latest.json`; its SHA-256 is pinned in `latest.json` (`agent_detection`).
+pub(crate) const AGENT_DETECTION_CATALOG_URL: &str =
+    concat!(release_feed_base!(), "/agent-detection-index.toml");
 const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/mercury.json";
 const MERCURY_UPDATE_COMMAND: &str = "mercury update";
 const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade mercury";
 const MISE_UPDATE_COMMAND: &str = "mise upgrade mercury";
 const NIX_UPDATE_COMMAND: &str = "update through Nix";
+const NPM_UPDATE_COMMAND: &str = "npm update -g @felipetomelin/mercury";
 const MISE_INSTALLS_DIR_ENV: &str = "MISE_INSTALLS_DIR";
 const FAKE_UPDATE_VERSION_ENV: &str = "MERCURY_FAKE_UPDATE_VERSION";
 const FAKE_UPDATE_NOTES_VERSION_ENV: &str = "MERCURY_FAKE_UPDATE_NOTES_VERSION";
@@ -515,6 +533,9 @@ fn release_info_from_preview_manifest(
         })
         .ok_or_else(|| format!("no binary for {asset_key} in preview manifest"))?;
     let download_url = asset.url.clone();
+    let sha256 = asset.sha256.clone().ok_or_else(|| {
+        format!("preview manifest asset {asset_key} is missing a SHA-256 checksum")
+    })?;
 
     Ok(Some(ReleaseInfo {
         identity: preview_display_version(&manifest.base_version, build_id),
@@ -527,7 +548,7 @@ fn release_info_from_preview_manifest(
         #[cfg(not(windows))]
         target_endpoint_generation: manifest.endpoint_generation,
         download_url,
-        sha256: asset.sha256.clone(),
+        sha256: Some(sha256),
         #[cfg(windows)]
         package_format: asset.package_format()?,
         notes_body,
@@ -621,6 +642,11 @@ impl Drop for DownloadedUpdate {
 /// Download a release to a prepared executable temp file without touching the running server.
 #[cfg(not(windows))]
 fn download_update(release: &ReleaseInfo) -> Result<DownloadedUpdate, String> {
+    // The checksum is mandatory: refuse before touching the network or disk.
+    let expected_sha256 = release
+        .sha256
+        .as_deref()
+        .ok_or("update release is missing a SHA-256 checksum")?;
     let current_exe = env::current_exe().map_err(|e| format!("can't find current binary: {e}"))?;
 
     let parent = current_exe.parent().ok_or("can't find binary directory")?;
@@ -653,15 +679,13 @@ fn download_update(release: &ReleaseInfo) -> Result<DownloadedUpdate, String> {
         return Err("download failed".into());
     }
 
-    if let Some(expected) = &release.sha256 {
-        if let Err(e) = crate::checksum::verify_sha256(&tmp_path, expected) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!(
-                "downloaded update checksum verification failed: {e}"
-            ));
-        }
-        tracing::info!(sha256 = %expected, "downloaded update checksum verified");
+    if let Err(e) = crate::checksum::verify_sha256(&tmp_path, expected_sha256) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!(
+            "downloaded update checksum verification failed: {e}"
+        ));
     }
+    tracing::info!(sha256 = %expected_sha256, "downloaded update checksum verified");
 
     // Make executable
     #[cfg(unix)]
@@ -1892,6 +1916,8 @@ pub(crate) fn update_install_command() -> &'static str {
         MISE_UPDATE_COMMAND
     } else if is_nix_managed_install() {
         NIX_UPDATE_COMMAND
+    } else if is_npm_managed_install() {
+        NPM_UPDATE_COMMAND
     } else {
         MERCURY_UPDATE_COMMAND
     }
@@ -1932,6 +1958,14 @@ fn is_nix_managed_install() -> bool {
     is_nix_store_exe_path_following_links(&current_exe)
 }
 
+fn is_npm_managed_install() -> bool {
+    let Ok(current_exe) = env::current_exe() else {
+        return false;
+    };
+
+    is_npm_managed_exe_path_following_links(&current_exe)
+}
+
 fn is_mise_managed_install() -> bool {
     let Ok(current_exe) = env::current_exe() else {
         return false;
@@ -1956,6 +1990,8 @@ pub(crate) fn package_manager_channel_update_guidance_for_current_install() -> O
         Some("Use `mise upgrade mercury` to update mise installs.")
     } else if is_nix_managed_install() {
         Some("Update through Nix to update Nix-managed Mercury installs.")
+    } else if is_npm_managed_install() {
+        Some("Use `npm update -g @felipetomelin/mercury` to update npm installs.")
     } else {
         None
     }
@@ -1972,6 +2008,10 @@ fn preview_channel_rejection_for_exe_path(path: &Path) -> Option<&'static str> {
         )
     } else if is_nix_store_exe_path_following_links(path) {
         Some("preview channel is only available for direct Mercury installs; Nix installs update through Nix")
+    } else if is_npm_managed_exe_path_following_links(path) {
+        Some(
+            "preview channel is only available for direct Mercury installs; npm installs update through `npm update -g @felipetomelin/mercury`",
+        )
     } else {
         None
     }
@@ -1982,6 +2022,7 @@ pub(crate) fn is_package_manager_managed_exe_path(path: &Path) -> bool {
     is_homebrew_managed_exe_path_following_links(path)
         || is_mise_managed_exe_path_following_links(path)
         || is_nix_store_exe_path_following_links(path)
+        || is_npm_managed_exe_path_following_links(path)
 }
 
 #[cfg(not(unix))]
@@ -1996,6 +2037,31 @@ fn is_homebrew_managed_exe_path_following_links(path: &Path) -> bool {
 
     path.canonicalize()
         .is_ok_and(|path| is_homebrew_managed_exe_path(&path))
+}
+
+fn is_npm_managed_exe_path_following_links(path: &Path) -> bool {
+    if is_npm_managed_exe_path(path) {
+        return true;
+    }
+
+    path.canonicalize()
+        .is_ok_and(|path| is_npm_managed_exe_path(&path))
+}
+
+/// Binary shipped by an npm platform package:
+/// `.../node_modules/@felipetomelin/mercury-<platform>/bin/mercury[.exe]`.
+fn is_npm_managed_exe_path(path: &Path) -> bool {
+    let components: Vec<_> = path
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    components.windows(5).any(|window| {
+        window[0] == "node_modules"
+            && window[1] == "@felipetomelin"
+            && window[2].starts_with("mercury-")
+            && window[3] == "bin"
+            && (window[4] == "mercury" || window[4] == "mercury.exe")
+    })
 }
 
 fn is_nix_store_exe_path_following_links(path: &Path) -> bool {
@@ -2144,6 +2210,17 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
         return Err(
             "self-update is disabled for Nix installs; update with `nix profile upgrade` or update the flake input that provides Mercury".into(),
         );
+    }
+
+    if is_npm_managed_install() {
+        if channel == UpdateChannel::Preview {
+            return Err(
+                "self-update is disabled for npm installs; preview is only available for direct Mercury installs".into(),
+            );
+        }
+        return Err(format!(
+            "self-update is disabled for npm installs; run `{NPM_UPDATE_COMMAND}`"
+        ));
     }
 
     if running_inside_mercury() {
@@ -2387,6 +2464,16 @@ pub fn auto_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
     if is_mise_managed_install() && configured_channel == UpdateChannel::Preview {
         crate::logging::update_check_failed("preview channel is not available for mise installs");
         return;
+    }
+
+    if is_npm_managed_install() {
+        // npm owns the binary: report availability only, never self-install.
+        if configured_channel == UpdateChannel::Preview {
+            crate::logging::update_check_failed(
+                "preview channel is not available for npm installs",
+            );
+            return;
+        }
     }
 
     let nix_managed_install = is_nix_managed_install();
@@ -2860,6 +2947,49 @@ mod tests {
 
             let _ = fs::remove_dir_all(root);
         }
+    }
+
+    #[test]
+    fn update_feed_is_github_releases_and_not_a_third_party_domain() {
+        assert_eq!(
+            RELEASE_FEED_BASE,
+            "https://github.com/felipetomelin/mercury/releases/latest/download"
+        );
+        assert_eq!(
+            STABLE_UPDATE_MANIFEST_URL,
+            format!("{RELEASE_FEED_BASE}/latest.json")
+        );
+        assert_eq!(
+            PREVIEW_UPDATE_MANIFEST_URL,
+            format!("{RELEASE_FEED_BASE}/preview.json")
+        );
+        assert!(!STABLE_UPDATE_MANIFEST_URL.contains("mercury.dev"));
+        assert!(!PREVIEW_UPDATE_MANIFEST_URL.contains("mercury.dev"));
+    }
+
+    #[test]
+    fn npm_platform_package_path_is_detected() {
+        for path in [
+            "/usr/lib/node_modules/@felipetomelin/mercury-darwin-arm64/bin/mercury",
+            "/home/u/proj/node_modules/@felipetomelin/mercury-linux-x64/bin/mercury",
+            "C:/Users/u/AppData/Roaming/npm/node_modules/@felipetomelin/mercury-win32-x64/bin/mercury.exe",
+        ] {
+            assert!(is_npm_managed_exe_path(Path::new(path)), "{path}");
+        }
+        assert!(!is_npm_managed_exe_path(Path::new(
+            "/home/u/.local/bin/mercury"
+        )));
+        assert!(!is_npm_managed_exe_path(Path::new(
+            "/x/node_modules/other/mercury-darwin-arm64/bin/mercury"
+        )));
+        assert!(preview_channel_rejection_for_exe_path(Path::new(
+            "/usr/lib/node_modules/@felipetomelin/mercury-darwin-arm64/bin/mercury"
+        ))
+        .is_some_and(|message| message.contains("npm")));
+        assert_eq!(
+            update_install_instruction(NPM_UPDATE_COMMAND),
+            "detach, run `npm update -g @felipetomelin/mercury`, then run Mercury again to reconnect"
+        );
     }
 
     #[test]
@@ -3847,6 +3977,60 @@ mod tests {
             &installed_base,
             false
         ));
+    }
+
+    #[test]
+    fn preview_update_requires_asset_checksum() {
+        let (os, arch) = platform_target();
+        let asset_key = format!("{os}-{arch}");
+        let json = format!(
+            r####"{{
+                "channel": "preview",
+                "base_version": "9.9.9",
+                "build_id": "2026-06-02-abcdef123456",
+                "commit": "abcdef1234567890",
+                "built_at": "2026-06-02T03:00:00Z",
+                "protocol": 77,
+                "notes": "### Fixed\n- One",
+                "assets": {{
+                    "{asset_key}": {{ "url": "https://example.com/mercury" }}
+                }}
+            }}"####
+        );
+        let manifest: PreviewManifest = serde_json::from_str(&json).unwrap();
+
+        assert!(release_info_from_preview_manifest(&manifest)
+            .unwrap_err()
+            .contains("missing a SHA-256 checksum"));
+    }
+
+    #[test]
+    fn download_refuses_release_without_checksum() {
+        let release = ReleaseInfo {
+            version: Version::parse("99.99.99").unwrap(),
+            identity: "99.99.99".to_string(),
+            channel: UpdateChannel::Stable,
+            build_id: None,
+            commit: None,
+            #[cfg(not(windows))]
+            target_protocol: None,
+            #[cfg(not(windows))]
+            target_endpoint_generation: None,
+            download_url: "https://example.invalid/mercury".to_string(),
+            sha256: None,
+            #[cfg(windows)]
+            package_format: "exe".to_string(),
+            notes_body: "notes".to_string(),
+        };
+
+        // Must fail before any network access or file write.
+        #[cfg(not(windows))]
+        assert!(download_update(&release)
+            .err()
+            .expect("download must be refused")
+            .contains("missing a SHA-256 checksum"));
+        #[cfg(windows)]
+        let _ = release;
     }
 
     #[test]

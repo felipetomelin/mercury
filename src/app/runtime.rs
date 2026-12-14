@@ -156,6 +156,7 @@ impl App {
                 .flatten(),
             self.usage_next_poll_deadline(),
             self.cron_deadline(now),
+            self.message_queue_deadline(now),
             self.cron_retry_at,
             self.cron_learn_usage_retry_at,
             self.next_auto_update_check,

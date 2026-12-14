@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::agents::AgentInfo;
+use super::attachments::AttachmentInfo;
 use super::common::{ClientWindowTitleReason, NotificationShowReason};
 use super::cron::{CronJobInfo, CronRunInfo};
 use super::events::EventEnvelope;
@@ -113,6 +114,9 @@ pub enum ResponseResult {
     AgentList {
         agents: Vec<AgentInfo>,
     },
+    QueueList {
+        queues: Vec<super::queue::QueueInfo>,
+    },
     CronJob {
         job: CronJobInfo,
     },
@@ -142,6 +146,15 @@ pub enum ResponseResult {
     },
     RoutePreview {
         route: RoutePreviewInfo,
+    },
+    AttachmentStaged {
+        attachment: AttachmentInfo,
+    },
+    UsageSnapshot {
+        usage: super::usage::UsageSnapshotInfo,
+    },
+    AttentionList {
+        entries: Vec<crate::attention::AttentionEntry>,
     },
     Knowledge {
         data: serde_json::Value,

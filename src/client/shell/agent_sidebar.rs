@@ -60,17 +60,18 @@ pub(super) fn render_agent_panel(
     hits: &mut ShellHitMap,
     endpoint: &ClientEndpointId,
 ) {
+    let mut rows = agent_rows(snapshot, config, None);
     if !render_agent_panel_header(
         buffer,
         area,
         snapshot.agent_view_label.as_deref(),
+        attention_counts(rows.iter().map(|row| row.status)),
         config,
         hits,
     ) {
         return;
     }
 
-    let mut rows = agent_rows(snapshot, config, None);
     for row in &mut rows {
         row.project_color =
             super::project_color::color(row.project_path.as_deref(), endpoint, &config.palette);
@@ -98,6 +99,7 @@ pub(super) fn render_agent_panel_header(
     buffer: &mut Buffer,
     area: Rect,
     agent_view_label: Option<&str>,
+    attention: [usize; 3],
     config: &ClientShellConfig,
     hits: &mut ShellHitMap,
 ) -> bool {
@@ -141,6 +143,17 @@ pub(super) fn render_agent_panel_header(
     } else {
         Rect::default()
     };
+    render_attention_counts(
+        buffer,
+        Rect::new(
+            area.x + AGENTS_TITLE_WIDTH,
+            area.y + 1,
+            sort_rect.x.saturating_sub(area.x + AGENTS_TITLE_WIDTH),
+            1,
+        ),
+        attention,
+        config,
+    );
     put_text(
         buffer,
         sort_rect.x,
@@ -156,6 +169,67 @@ pub(super) fn render_agent_panel_header(
             .add_modifier(Modifier::BOLD),
     );
     true
+}
+
+const AGENTS_TITLE_WIDTH: u16 = " agents".len() as u16;
+
+const ATTENTION_ORDER: [crate::attention::Attention; 3] = [
+    crate::attention::Attention::NeedsYou,
+    crate::attention::Attention::FinishedUnseen,
+    crate::attention::Attention::Working,
+];
+
+/// Contagem por Estado de atenção (ADR 0002), na ordem de `ATTENTION_ORDER`,
+/// a partir do status já projetado de cada agente.
+pub(super) fn attention_counts(
+    statuses: impl Iterator<Item = crate::api::schema::AgentStatus>,
+) -> [usize; 3] {
+    let mut counts = [0; 3];
+    for attention in statuses.filter_map(crate::attention::Attention::from_projected_status) {
+        if let Some(index) = ATTENTION_ORDER.iter().position(|item| *item == attention) {
+            counts[index] += 1;
+        }
+    }
+    counts
+}
+
+/// Chips `<ícone><n>` no cabeçalho, reutilizando ícone/cor de status. Só desenha
+/// chips inteiros que cabem entre o título e o rótulo de ordenação; em larguras
+/// estreitas some o menos urgente primeiro.
+fn render_attention_counts(
+    buffer: &mut Buffer,
+    area: Rect,
+    counts: [usize; 3],
+    config: &ClientShellConfig,
+) {
+    use crate::api::schema::AgentStatus;
+    let mut x = area.x.saturating_add(1);
+    for (attention, count) in ATTENTION_ORDER.into_iter().zip(counts) {
+        if count == 0 {
+            continue;
+        }
+        let status = match attention {
+            crate::attention::Attention::NeedsYou => AgentStatus::Blocked,
+            crate::attention::Attention::FinishedUnseen => AgentStatus::Done,
+            crate::attention::Attention::Working => AgentStatus::Working,
+        };
+        let text = format!("{}{count}", status_icon(status, config.status_indicators));
+        let width = display_width(&text) as u16;
+        if x.saturating_add(width) >= area.right() {
+            break;
+        }
+        put_text(
+            buffer,
+            x,
+            area.y,
+            width,
+            &text,
+            Style::default()
+                .fg(status_color(status, &config.palette))
+                .add_modifier(Modifier::BOLD),
+        );
+        x += width + 1;
+    }
 }
 
 pub(super) fn render_agent_list<T>(
@@ -409,5 +483,34 @@ fn sidebar_status_text(status: crate::api::schema::AgentStatus) -> &'static str 
         AgentStatus::Done => "done",
         AgentStatus::Working => "working",
         AgentStatus::Idle | AgentStatus::Unknown => "idle",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_chips_never_overwrite_title_or_sort_label_at_any_width() {
+        let config = ClientShellConfig::from_config(&crate::config::Config::default());
+        for width in 0..=40u16 {
+            let area = Rect::new(0, 0, width, 3);
+            let mut buffer = Buffer::empty(Rect::new(0, 0, width.max(1), 3));
+            let mut hits = ShellHitMap::default();
+            render_agent_panel_header(&mut buffer, area, None, [3, 2, 1], &config, &mut hits);
+            let row: String = (0..buffer.area.width)
+                .map(|x| buffer[(x, 1)].symbol().to_owned())
+                .collect();
+            if width >= 15 {
+                assert!(row.starts_with(" agents"), "width {width}: {row:?}");
+                assert!(
+                    row.trim_end().ends_with("grouped"),
+                    "width {width}: {row:?}"
+                );
+            }
+            if width >= 22 {
+                assert!(row.contains("●3"), "width {width}: {row:?}");
+            }
+        }
     }
 }

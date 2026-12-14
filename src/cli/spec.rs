@@ -32,6 +32,8 @@ pub(super) fn command() -> Command {
         .subcommand(completion::command())
         .subcommand(update_command())
         .subcommand(status_command())
+        .subcommand(attention_command())
+        .subcommand(ide_command())
         .subcommand(
             Command::new("statusline")
                 .about("Claude Code usage statusline bridge")
@@ -39,6 +41,7 @@ pub(super) fn command() -> Command {
         )
         .subcommand(config_command())
         .subcommand(cron_command())
+        .subcommand(queue_command())
         .subcommand(route_command())
         .subcommand(history_command())
         .subcommand(knowledge_command())
@@ -132,6 +135,20 @@ fn update_command() -> Command {
     Command::new("update")
         .about("Download and install the latest version")
         .arg(flag("handoff").help("Try live handoff after installing"))
+}
+
+fn attention_command() -> Command {
+    Command::new("attention")
+        .about("Show agents that need you, are working, or finished unseen")
+        .arg(json_flag())
+        .arg(flag("mark-seen").help("Mark the finished agents shown as seen on the server"))
+}
+
+fn ide_command() -> Command {
+    Command::new("ide")
+        .about("Serve the local web IDE on 127.0.0.1 and print its URL with a session token")
+        .arg(option("port", "PORT").help("Port to listen on (default: ephemeral)"))
+        .arg(flag("open").help("Open the URL in the default browser"))
 }
 
 fn status_command() -> Command {
@@ -436,6 +453,7 @@ fn agent_command() -> Command {
                     option("timeout", "MS")
                         .help("Wait for interactive readiness (default: 30000; max: 300000)"),
                 )
+                .arg(option("profile", "NAME").help("Apply a server-configured launch preset; cannot combine with agent args"))
                 .arg(
                     Arg::new("agent_args")
                         .value_name("AGENT_ARG")
@@ -776,6 +794,38 @@ fn session_command() -> Command {
         )
 }
 
+fn queue_command() -> Command {
+    Command::new("queue")
+        .about("Manage ephemeral explicit-text agent queues")
+        .subcommand(
+            Command::new("add")
+                .about("Enqueue explicit text for an agent")
+                .arg(required("target", "TARGET"))
+                .arg(required("text", "TEXT")),
+        )
+        .subcommand(
+            Command::new("list")
+                .about("List in-memory queues")
+                .arg(Arg::new("queue_id").value_name("QUEUE_ID")),
+        )
+        .subcommand(
+            Command::new("pause")
+                .about("Pause queue delivery")
+                .arg(required("queue_id", "QUEUE_ID")),
+        )
+        .subcommand(
+            Command::new("resume")
+                .about("Resume queue delivery")
+                .arg(required("queue_id", "QUEUE_ID")),
+        )
+        .subcommand(
+            Command::new("cancel")
+                .about("Cancel a queued item")
+                .arg(required("queue_id", "QUEUE_ID"))
+                .arg(required("item_id", "ITEM_ID")),
+        )
+}
+
 fn cron_command() -> Command {
     Command::new("cron")
         .about("Manage persistent scheduled jobs")
@@ -835,6 +885,11 @@ fn cron_command() -> Command {
             Command::new("runs")
                 .about("Show recent runs")
                 .arg(required("job_id", "JOB_ID")),
+        )
+        .subcommand(
+            Command::new("log")
+                .about("Show the output of a run")
+                .arg(required("run_id", "RUN_ID")),
         )
         .subcommand(Command::new("doctor").about("Validate jobs and local prerequisites"))
 }
@@ -972,6 +1027,35 @@ fn integration_command() -> Command {
             Command::new("status")
                 .about("Show integration status")
                 .arg(flag("outdated-only")),
+        )
+        .subcommand(
+            Command::new("skills")
+                .about("Opt-in third-party agent skills (plan, install, remove)")
+                .subcommand(
+                    Command::new("list")
+                        .about("List packs and install state")
+                        .arg(option("agent", "AGENT")),
+                )
+                .subcommand(
+                    Command::new("plan")
+                        .about("Show what an install would write")
+                        .arg(required("pack", "PACK"))
+                        .arg(option("agent", "AGENT")),
+                )
+                .subcommand(
+                    Command::new("install")
+                        .about("Install a pack from a verified local source (needs --yes)")
+                        .arg(required("pack", "PACK"))
+                        .arg(option("agent", "AGENT"))
+                        .arg(option("source", "DIR"))
+                        .arg(flag("yes")),
+                )
+                .subcommand(
+                    Command::new("remove")
+                        .about("Remove only what mercury installed")
+                        .arg(required("pack", "PACK"))
+                        .arg(option("agent", "AGENT")),
+                ),
         )
 }
 
@@ -1581,6 +1665,18 @@ mod tests {
             path.join(" ")
         );
         String::from_utf8(output).unwrap()
+    }
+
+    #[test]
+    fn cron_log_is_listed_in_the_spec_like_every_other_cron_command() {
+        let help = long_help(&["cron"]);
+        assert!(
+            help.lines()
+                .any(|line| line.trim_start().starts_with("log ")),
+            "mercury cron help does not list `log`: {help}"
+        );
+        // `cron log --help` must print help, not run the command with `--help` as the run id.
+        assert!(long_help(&["cron", "log"]).contains("RUN_ID"));
     }
 
     #[test]

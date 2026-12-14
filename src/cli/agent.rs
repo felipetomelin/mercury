@@ -295,12 +295,21 @@ fn agent_start(args: &[String]) -> std::io::Result<i32> {
         .iter()
         .position(|arg| arg == "--")
         .unwrap_or(args.len());
+    let mut profile = None;
     let mut kind = None;
     let mut pane_id = None;
     let mut timeout_ms = None;
     let mut index = 1;
     while index < separator {
         match args[index].as_str() {
+            "--profile" => {
+                let Some(value) = args.get(index + 1).filter(|_| index + 1 < separator) else {
+                    eprintln!("missing value for --profile");
+                    return Ok(2);
+                };
+                profile = Some(value.clone());
+                index += 2;
+            }
             "--kind" => {
                 let Some(value) = args.get(index + 1).filter(|_| index + 1 < separator) else {
                     eprintln!("missing value for --kind");
@@ -347,7 +356,13 @@ fn agent_start(args: &[String]) -> std::io::Result<i32> {
         return Ok(2);
     };
     let expected_kind = crate::detect::agent_label(expected_kind).to_string();
-    let agent_args = if separator < args.len() {
+    if profile.is_some() && separator < args.len() {
+        eprintln!("--profile cannot be combined with agent arguments");
+        return Ok(2);
+    }
+    let agent_args = if let Some(profile) = profile {
+        vec!["--mercury-profile".into(), profile]
+    } else if separator < args.len() {
         args[separator + 1..].to_vec()
     } else {
         Vec::new()

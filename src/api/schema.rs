@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 pub mod agents;
+pub mod attachments;
+pub mod attention;
 pub mod commands;
 pub mod common;
 pub mod cron;
@@ -11,6 +13,7 @@ pub mod knowledge;
 pub mod learn;
 pub mod panes;
 pub mod plugins;
+pub mod queue;
 pub mod response;
 pub mod route;
 pub mod server;
@@ -21,6 +24,8 @@ pub mod workspaces;
 pub mod worktrees;
 
 pub use agents::*;
+pub use attachments::*;
+pub use attention::*;
 pub use commands::*;
 pub use common::*;
 pub use cron::*;
@@ -31,6 +36,7 @@ pub use knowledge::*;
 pub use learn::*;
 pub use panes::*;
 pub use plugins::*;
+pub use queue::*;
 pub use response::*;
 pub use route::*;
 pub use server::*;
@@ -87,6 +93,10 @@ pub enum Method {
     ClientShellSurfaceSet(ClientShellSurfaceSetParams),
     #[serde(rename = "session.snapshot")]
     SessionSnapshot(EmptyParams),
+    #[serde(rename = "attention.get")]
+    AttentionGet(EmptyParams),
+    #[serde(rename = "attention.mark_seen")]
+    AttentionMarkSeen(AttentionMarkSeenParams),
     #[serde(rename = "workspace.create")]
     WorkspaceCreate(WorkspaceCreateParams),
     #[serde(rename = "workspace.list")]
@@ -127,6 +137,8 @@ pub enum Method {
     TabMove(TabMoveParams),
     #[serde(rename = "tab.close")]
     TabClose(TabTarget),
+    #[serde(rename = "attachment.stage")]
+    AttachmentStage(AttachmentStageParams),
     #[serde(rename = "agent.list")]
     AgentList(EmptyParams),
     #[serde(rename = "agent.get")]
@@ -245,6 +257,8 @@ pub enum Method {
     UsageReportStatusline(UsageReportStatuslineParams),
     #[serde(rename = "usage.refresh")]
     UsageRefresh(EmptyParams),
+    #[serde(rename = "usage.snapshot")]
+    UsageSnapshot(EmptyParams),
     #[serde(rename = "route.preview")]
     RoutePreview(RoutePreviewParams),
     #[serde(rename = "knowledge.request")]
@@ -253,6 +267,16 @@ pub enum Method {
     HistorySearch(HistorySearchParams),
     #[serde(rename = "history.resolve")]
     HistoryResolve(HistoryResolveParams),
+    #[serde(rename = "queue.enqueue")]
+    QueueEnqueue(QueueEnqueueParams),
+    #[serde(rename = "queue.list")]
+    QueueList(QueueListParams),
+    #[serde(rename = "queue.pause")]
+    QueuePause(QueueTarget),
+    #[serde(rename = "queue.resume")]
+    QueueResume(QueueTarget),
+    #[serde(rename = "queue.cancel")]
+    QueueCancel(QueueCancelParams),
     #[serde(rename = "cron.add")]
     CronAdd(CronAddParams),
     #[serde(rename = "cron.preview")]
