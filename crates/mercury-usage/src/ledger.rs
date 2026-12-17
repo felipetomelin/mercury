@@ -19,7 +19,7 @@
 //! torn or foreign line is skipped on read, never fatal.
 
 use std::collections::HashMap;
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -211,8 +211,14 @@ pub fn load(
     };
     let mut baselines = CostBaselines::default();
     let mut entries = Vec::new();
-    for line in io::BufReader::new(file).split(b'\n') {
-        let line = line?;
+    let mut reader = io::BufReader::new(io::Read::take(file, crate::jsonl::MAX_SCAN_BYTES));
+    let mut line = Vec::new();
+    while let Some(complete) =
+        crate::jsonl::read_bounded_line(&mut reader, &mut line, crate::jsonl::MAX_LINE_BYTES)?
+    {
+        if !complete {
+            continue;
+        }
         let Ok(text) = std::str::from_utf8(&line) else {
             continue;
         };
