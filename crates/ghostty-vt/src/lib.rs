@@ -3827,6 +3827,54 @@ mod tests {
         assert_eq!(placements[0].data, [255, 0, 0, 255]);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn kitty_file_medium_does_not_block_on_fifo_without_writer() {
+        use base64::Engine as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = std::path::PathBuf::from(format!(
+            "/var/tmp/mercury-kitty-fifo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        // Releases a blocked open(2) after 3s so a regression fails instead of hanging
+        // (non-blocking, so this thread never hangs once the reader is gone).
+        let unblock = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                use std::os::unix::fs::OpenOptionsExt as _;
+                let _ = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(path);
+            })
+        };
+        let mut terminal = Terminal::new(10, 5, 0).unwrap();
+        terminal.enable_kitty_graphics().unwrap();
+        let started = std::time::Instant::now();
+        terminal.write(
+            format!(
+                "\x1b_Ga=T,f=32,t=f,i=7,p=3,s=1,v=1,c=1,r=1,q=2;{}\x1b\\",
+                base64::engine::general_purpose::STANDARD.encode(path.to_str().unwrap())
+            )
+            .as_bytes(),
+        );
+        let elapsed = started.elapsed();
+        unblock.join().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "parser blocked {elapsed:?} on a FIFO without a writer"
+        );
+        assert!(terminal.kitty_image_placements().unwrap().is_empty());
+    }
+
     #[test]
     fn kitty_image_fingerprint_covers_full_payload() {
         let mut data = vec![1u8; 4096 * 4];

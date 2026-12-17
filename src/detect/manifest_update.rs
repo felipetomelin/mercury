@@ -307,12 +307,17 @@ fn check_and_update_from_url(
         match fetch(&manifest_url)
             .map_err(|err| format!("fetch failed: {err}"))
             .and_then(|content| {
+                match entry.sha256.as_deref() {
+                    Some(expected) => {
+                        verify_sha256(&format!("manifest {agent_id}"), &content, expected)?
+                    }
+                    None if pinned_sha256.is_some() => {
+                        return Err(format!("catalog entry {agent_id} has no sha256"))
+                    }
+                    None => {}
+                }
                 if pinned_sha256.is_some() {
-                    let expected = entry
-                        .sha256
-                        .as_deref()
-                        .ok_or_else(|| format!("catalog entry {agent_id} has no sha256"))?;
-                    verify_sha256(&format!("manifest {agent_id}"), &content, expected)?;
+                    enforce_version_ceiling(entry.agent, &content, check_time)?;
                 }
                 process_agent_manifest(entry.agent, &content, check_time)
             }) {
@@ -372,6 +377,47 @@ fn check_and_update_from_url(
         updated,
         status,
     })
+}
+
+/// Manifest versions are dated (`YYYY.MM.DD.N`). A version dated more than
+/// this many days after the local clock is not a release: it only serves to
+/// win every later comparison and pin a poisoned cache.
+const MAX_VERSION_FUTURE_DAYS: u64 = 2;
+
+fn manifest_version_ceiling(now_unix: u64) -> ManifestVersion {
+    // Civil date from days since the epoch (Howard Hinnant's algorithm).
+    let days = (now_unix / 86_400 + MAX_VERSION_FUTURE_DAYS) as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    ManifestVersion(format!("{year}.{month}.{day}.{}", u32::MAX))
+}
+
+/// Rejects a manifest dated implausibly far ahead and discards a cached one
+/// that already is, so a poisoned future version cannot outrank every real
+/// release forever. Applied to the pinned release catalog only.
+fn enforce_version_ceiling(agent: Agent, content: &str, now: u64) -> Result<(), String> {
+    let ceiling = manifest_version_ceiling(now);
+    let parsed = super::manifest::parse_remote_manifest_for_agent(agent, content)?;
+    if parsed.version > ceiling {
+        return Err(format!(
+            "remote version {} is in the future (limit {ceiling})",
+            parsed.version
+        ));
+    }
+    if cached_remote_version(agent).is_some_and(|cached| cached > ceiling) {
+        tracing::warn!(
+            agent = agent_label(agent),
+            "discarding cached manifest with a version in the future"
+        );
+        fs::remove_file(remote_manifest_path(agent)).map_err(|err| err.to_string())?;
+    }
+    Ok(())
 }
 
 fn process_agent_manifest(
@@ -1176,6 +1222,70 @@ path = "../codex.toml"
                 "failed"
             );
         });
+    }
+
+    #[test]
+    fn pinned_catalog_rejects_far_future_manifest_version() {
+        with_state_dir("pinned-future-version", || {
+            let body = remote_manifest("9999.01.01.1", "poison");
+            let index = fixture_index(&sha(&body));
+            let fetch = fixture_feed(&sha(&index), &sha(&body), &body);
+            let output = check_release_catalog(&fetch).unwrap();
+            assert!(output.updated.is_empty());
+            let status = output.status.agent_status(Agent::Codex).unwrap();
+            assert_eq!(status.last_result, "failed");
+            assert!(status.last_error.unwrap().contains("in the future"));
+            assert!(!remote_manifest_path(Agent::Codex).exists());
+        });
+    }
+
+    #[test]
+    fn pinned_catalog_replaces_cache_poisoned_with_future_version() {
+        with_state_dir("pinned-poisoned-cache", || {
+            commit_remote_manifest(Agent::Codex, &remote_manifest("9999.01.01.1", "poison"))
+                .unwrap();
+            let body = remote_manifest("2026.1", "legit");
+            let index = fixture_index(&sha(&body));
+            let fetch = fixture_feed(&sha(&index), &sha(&body), &body);
+            let output = check_release_catalog(&fetch).unwrap();
+            assert_eq!(output.updated.len(), 1);
+            assert_eq!(
+                fs::read_to_string(remote_manifest_path(Agent::Codex)).unwrap(),
+                body
+            );
+        });
+    }
+
+    #[test]
+    fn unpinned_catalog_still_verifies_entry_hash_when_present() {
+        with_state_dir("unpinned-entry-hash", || {
+            let body = remote_manifest("2026.1", "x");
+            let index = fixture_index(&"0".repeat(64));
+            let fetch = move |url: &str| {
+                if url.ends_with("index.toml") {
+                    Ok(index.clone())
+                } else {
+                    Ok(body.clone())
+                }
+            };
+            let output =
+                check_and_update_from_url("https://mirror.example/index.toml", None, &fetch)
+                    .unwrap();
+            assert!(output.updated.is_empty());
+            let status = output.status.agent_status(Agent::Codex).unwrap();
+            assert!(status.last_error.unwrap().contains("sha256 mismatch"));
+            assert!(!remote_manifest_path(Agent::Codex).exists());
+        });
+    }
+
+    #[test]
+    fn manifest_version_ceiling_is_two_days_ahead_of_clock() {
+        // 2026-12-17T00:00:00Z
+        let now = 1_797_465_600;
+        let ceiling = manifest_version_ceiling(now);
+        assert!(ManifestVersion::parse("2026.12.19.7").unwrap() <= ceiling);
+        assert!(ManifestVersion::parse("2026.12.20.1").unwrap() > ceiling);
+        assert!(ManifestVersion::parse("2026.1").unwrap() <= ceiling);
     }
 
     #[test]
