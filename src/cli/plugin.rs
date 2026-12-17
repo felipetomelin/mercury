@@ -1234,6 +1234,23 @@ fn print_install_preview(
     source: &PluginSourceInfo,
     existing: Option<&InstalledPluginInfo>,
 ) {
+    eprint!("{}", install_preview(plugin, source, existing));
+}
+
+fn install_preview(
+    plugin: &InstalledPluginInfo,
+    source: &PluginSourceInfo,
+    existing: Option<&InstalledPluginInfo>,
+) -> String {
+    use std::fmt::Write as _;
+    let mut preview = String::new();
+    macro_rules! eprintln {
+        ($($args:tt)*) => {
+            writeln!(&mut preview, "{}", format!($($args)*).chars().flat_map(|c| {
+                if c.is_control() { c.escape_default().collect::<Vec<_>>() } else { vec![c] }
+            }).collect::<String>()).unwrap()
+        };
+    }
     eprintln!("Plugin install preview:");
     eprintln!("  id: {}", plugin.plugin_id);
     eprintln!("  name: {}", plugin.name);
@@ -1291,6 +1308,7 @@ fn print_install_preview(
             source_display(existing)
         );
     }
+    preview
 }
 
 fn run_plugin_build_commands(
@@ -1756,6 +1774,19 @@ mod tests {
             },
             warnings: vec![],
         }
+    }
+
+    #[test]
+    fn install_preview_renders_controls_visibly() {
+        let mut plugin = github_plugin("demo", "owner", "repo", None);
+        plugin.name = "evil\u{1b}[2J\rhidden\nnext".into();
+        plugin.warnings.push("\u{9b}2J".into());
+        let preview = install_preview(&plugin, &plugin.source, None);
+        assert!(!preview.contains('\u{1b}'));
+        assert!(!preview.contains('\r'));
+        assert!(!preview.contains('\u{9b}'));
+        assert!(!preview.contains("hidden\nnext"));
+        assert!(preview.contains("evil\\u{1b}[2J\\rhidden\\nnext"));
     }
 
     #[test]
