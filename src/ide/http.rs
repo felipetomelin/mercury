@@ -2,6 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -142,7 +143,24 @@ fn bad_request() -> Response {
     Response::text(400, "bad request")
 }
 
-pub fn read_head(stream: &mut TcpStream, max: usize) -> Result<Head, Response> {
+/// Limita a próxima leitura ao menor entre `per_read` e o tempo que resta até
+/// `deadline`; `false` quando o prazo total já esgotou.
+fn arm_read_timeout(stream: &TcpStream, deadline: Instant, per_read: Duration) -> bool {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return false;
+    }
+    stream
+        .set_read_timeout(Some(remaining.min(per_read)))
+        .is_ok()
+}
+
+pub fn read_head(
+    stream: &mut TcpStream,
+    max: usize,
+    deadline: Instant,
+    per_read: Duration,
+) -> Result<Head, Response> {
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 2048];
     let end = loop {
@@ -151,6 +169,9 @@ pub fn read_head(stream: &mut TcpStream, max: usize) -> Result<Head, Response> {
         }
         if buf.len() > max {
             return Err(Response::text(431, "headers too large"));
+        }
+        if !arm_read_timeout(stream, deadline, per_read) {
+            return Err(Response::text(408, "request timeout"));
         }
         match stream.read(&mut chunk) {
             Ok(0) | Err(_) => return Err(bad_request()),
@@ -213,6 +234,8 @@ pub fn read_body(
     request: &Request,
     leftover: Vec<u8>,
     max: usize,
+    deadline: Instant,
+    per_read: Duration,
 ) -> Result<Vec<u8>, Response> {
     let length = match request.header("content-length") {
         None => 0,
@@ -225,13 +248,16 @@ pub fn read_body(
     if body.len() > length {
         return Err(bad_request());
     }
-    let missing = (length - body.len()) as u64;
-    stream
-        .take(missing)
-        .read_to_end(&mut body)
-        .map_err(|_| bad_request())?;
-    if body.len() != length {
-        return Err(bad_request());
+    let mut chunk = [0u8; 16 * 1024];
+    while body.len() < length {
+        if !arm_read_timeout(stream, deadline, per_read) {
+            return Err(Response::text(408, "request timeout"));
+        }
+        let want = (length - body.len()).min(chunk.len());
+        match stream.read(&mut chunk[..want]) {
+            Ok(0) | Err(_) => return Err(bad_request()),
+            Ok(count) => body.extend_from_slice(&chunk[..count]),
+        }
     }
     Ok(body)
 }

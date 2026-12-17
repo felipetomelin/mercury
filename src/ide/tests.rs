@@ -6,6 +6,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::{Backend, EventLines, IdeConfig, IdeServer, MAX_BODY_BYTES};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 #[derive(Default)]
 struct FakeBackend {
@@ -319,6 +321,7 @@ fn bind_outside_loopback_is_refused() {
     for addr in ["0.0.0.0:0", "192.168.1.10:0", "[::]:0", "[::1]:0"] {
         let config = IdeConfig {
             bind: addr.parse().unwrap(),
+            ..IdeConfig::loopback(0)
         };
         let err = IdeServer::start(config, Arc::new(FakeBackend::default()))
             .err()
@@ -631,4 +634,125 @@ fn backend_failure_is_502_without_leaking_details() {
     let (status, _, body) = h.rpc(&h.good_headers(), SNAPSHOT);
     assert_eq!(status, 502);
     assert!(!body.contains("secret"));
+}
+
+#[test]
+fn slow_header_drip_is_cut_by_the_total_head_deadline() {
+    let backend = Arc::new(FakeBackend::default());
+    let mut config = IdeConfig::loopback(0);
+    config.head_deadline = Duration::from_millis(400);
+    let server = IdeServer::start(config, backend).unwrap();
+    let mut stream = TcpStream::connect(server.addr()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let started = Instant::now();
+    let mut closed = false;
+    // One byte per 100 ms never completes the head; a per-read timeout alone would wait forever.
+    for byte in b"GET / HTTP/1.1\r\nHost: x\r\nX-A: "
+        .iter()
+        .cycle()
+        .take(100)
+    {
+        if stream.write_all(&[*byte]).is_err() {
+            closed = true;
+            break;
+        }
+        let mut buf = [0u8; 256];
+        if matches!(stream.read(&mut buf), Ok(0)) {
+            closed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        if started.elapsed() > Duration::from_secs(4) {
+            break;
+        }
+    }
+    assert!(closed, "server kept the slow connection open");
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn slow_body_is_cut_by_the_body_deadline() {
+    let backend = Arc::new(FakeBackend::default());
+    let mut config = IdeConfig::loopback(0);
+    config.body_deadline = Duration::from_millis(400);
+    let server = IdeServer::start(config, backend).unwrap();
+    let host = format!("127.0.0.1:{}", server.addr().port());
+    let head = format!(
+        "POST /api/rpc HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {}\r\nContent-Length: 100\r\n\r\n",
+        server.token()
+    );
+    let mut stream = TcpStream::connect(server.addr()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    let started = Instant::now();
+    let mut closed = false;
+    for _ in 0..40 {
+        if stream.write_all(b"x").is_err() {
+            closed = true;
+            break;
+        }
+        let mut buf = [0u8; 256];
+        if matches!(stream.read(&mut buf), Ok(n) if n > 0) {
+            closed = true; // 4xx written before closing
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(closed, "server kept the slow body open");
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+struct IdleBackend;
+
+impl Backend for IdleBackend {
+    fn call(&self, request: Value) -> std::io::Result<Value> {
+        Ok(json!({"id": request["id"], "result": {"type": "fake"}}))
+    }
+
+    /// Never produces an event; yields an idle tick like the socket backend does.
+    fn subscribe(&self, _subscriptions: Value) -> std::io::Result<EventLines> {
+        let ticks = std::iter::from_fn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            Some(Err(std::io::ErrorKind::TimedOut.into()))
+        });
+        Ok(Box::new(ticks))
+    }
+}
+
+#[test]
+fn idle_sse_releases_its_slot_after_the_client_disconnects() {
+    let server = IdeServer::start(IdeConfig::loopback(0), Arc::new(IdleBackend)).unwrap();
+    let host = format!("127.0.0.1:{}", server.addr().port());
+    let request = format!(
+        "GET /api/events HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {}\r\n\r\n",
+        server.token()
+    );
+    let mut stream = TcpStream::connect(server.addr()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut buf = [0u8; 512];
+    let mut received = String::new();
+    // Idle ticks must become SSE keepalive comments, not end the stream.
+    while !received.contains(": keepalive") {
+        let count = stream.read(&mut buf).unwrap();
+        assert!(count > 0, "stream ended instead of staying open");
+        received.push_str(&String::from_utf8_lossy(&buf[..count]));
+    }
+    assert!(received.contains("text/event-stream"));
+    assert_eq!(server.shared.connections.load(Ordering::SeqCst), 1);
+    drop(stream);
+    let started = Instant::now();
+    while server.shared.connections.load(Ordering::SeqCst) != 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "SSE slot was never released"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

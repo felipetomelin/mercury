@@ -15,7 +15,7 @@ use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -30,6 +30,11 @@ const MAX_ATTACHMENT_BODY_BYTES: usize = 24 * 1024 * 1024;
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Slowloris: cada leitura tem `IO_TIMEOUT`, mas o conjunto tem prazo absoluto.
+/// Conservador para loopback: um navegador envia o cabeçalho em milissegundos.
+const HEAD_DEADLINE: Duration = Duration::from_secs(10);
+/// Corpo de até 24 MiB (anexo) em loopback; 60 s cobre clientes lentos legítimos.
+const BODY_DEADLINE: Duration = Duration::from_secs(60);
 const DRAIN_LIMIT: u64 = 1024 * 1024;
 
 const INDEX_HTML: &str = include_str!("static/index.html");
@@ -106,12 +111,18 @@ pub trait Backend: Send + Sync + 'static {
 
 pub struct IdeConfig {
     pub bind: SocketAddr,
+    /// Prazo total para receber a linha de requisição e os cabeçalhos.
+    pub head_deadline: Duration,
+    /// Prazo total para receber o corpo depois dos cabeçalhos.
+    pub body_deadline: Duration,
 }
 
 impl IdeConfig {
     pub fn loopback(port: u16) -> Self {
         Self {
             bind: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+            head_deadline: HEAD_DEADLINE,
+            body_deadline: BODY_DEADLINE,
         }
     }
 }
@@ -120,6 +131,8 @@ struct Shared {
     backend: Arc<dyn Backend>,
     token: String,
     port: u16,
+    head_deadline: Duration,
+    body_deadline: Duration,
     stop: AtomicBool,
     connections: AtomicUsize,
 }
@@ -152,6 +165,8 @@ impl IdeServer {
             backend,
             token: generate_token()?,
             port: addr.port(),
+            head_deadline: config.head_deadline,
+            body_deadline: config.body_deadline,
             stop: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
         });
@@ -296,7 +311,12 @@ fn handle_connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
 
 /// `Err` é uma resposta de recusa a escrever antes de fechar.
 fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
-    let head = http::read_head(stream, MAX_HEAD_BYTES)?;
+    let head = http::read_head(
+        stream,
+        MAX_HEAD_BYTES,
+        Instant::now() + shared.head_deadline,
+        IO_TIMEOUT,
+    )?;
     let request = head.request;
 
     if !host_allowed(request.header("host"), shared.port) {
@@ -333,7 +353,14 @@ fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
     } else {
         MAX_BODY_BYTES
     };
-    let body = http::read_body(stream, &request, head.leftover, max)?;
+    let body = http::read_body(
+        stream,
+        &request,
+        head.leftover,
+        max,
+        Instant::now() + shared.body_deadline,
+        IO_TIMEOUT,
+    )?;
     let response = match route {
         Route::Index => Response::html(INDEX_HTML),
         Route::AppJs => Response::javascript(APP_JS),
@@ -464,9 +491,28 @@ fn events(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
         .subscribe(json!(subscriptions))
         .map_err(|error| backend_failure(&error))?;
     http::write_sse_head(stream).map_err(|_| Response::none())?;
-    // Fluxo de longa duração: sem timeout de leitura; a escrita falha quando o cliente sai.
+    // Fluxo de longa duração. O backend devolve `TimedOut`/`WouldBlock` quando
+    // fica ocioso; cada tick vira um comentário SSE, cuja escrita falha quando
+    // o cliente já saiu e assim libera o slot e a assinatura IPC.
     for line in lines {
-        let Ok(line) = line else { break };
+        if shared.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let line = match line {
+            Ok(line) => line,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                if stream.write_all(b": keepalive\r\n\r\n").is_err() || stream.flush().is_err() {
+                    break;
+                }
+                continue;
+            }
+            Err(_) => break,
+        };
         if line.contains(['\r', '\n']) {
             continue;
         }
