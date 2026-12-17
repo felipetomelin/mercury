@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -6,17 +6,25 @@ use std::sync::{Arc, Mutex};
 use tracing_subscriber::fmt::writer::MakeWriter;
 use tracing_subscriber::EnvFilter;
 
+#[cfg(all(test, unix))]
+#[path = "logging_privacy_tests.rs"]
+mod privacy_tests;
+
 const DEFAULT_MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const DEFAULT_RETAINED_LOG_FILES: usize = 0;
 
 pub(crate) fn init_file_logging(file_name: &str) {
-    let Ok(make_writer) = RotatingFileMakeWriter::new(
+    let make_writer = match RotatingFileMakeWriter::new(
         crate::session::data_dir(),
         file_name,
         DEFAULT_MAX_LOG_BYTES,
         DEFAULT_RETAINED_LOG_FILES,
-    ) else {
-        return;
+    ) {
+        Ok(writer) => writer,
+        Err(_) => {
+            eprintln!("mercury: private file logging unavailable");
+            return;
+        }
     };
 
     let filter =
@@ -397,7 +405,7 @@ impl RotatingFileMakeWriter {
         max_bytes: u64,
         retained_files: usize,
     ) -> io::Result<Self> {
-        fs::create_dir_all(&dir)?;
+        crate::private_storage::create_directory(&dir)?;
         let path = dir.join(file_name);
         let mut state = RotatingFileState {
             path,
@@ -437,6 +445,7 @@ impl Write for RotatingFileGuard {
             return Ok(buf.len());
         }
         if state.rotate_if_needed(buf.len() as u64).is_err() {
+            eprintln!("mercury: private file logging disabled after rotation/open failure");
             state.disabled = true;
             return Ok(buf.len());
         }
@@ -498,10 +507,17 @@ impl RotatingFileState {
     }
 
     fn open_current_file(&mut self) -> io::Result<()> {
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        for index in 1..=self.retained_files {
+            let archive = rotated_log_path(&self.path, index);
+            match fs::symlink_metadata(&archive) {
+                Ok(_) => {
+                    drop(crate::private_storage::open_append(&archive)?);
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let file = crate::private_storage::open_append(&self.path)?;
         self.current_size = file.metadata().map(|meta| meta.len()).unwrap_or(0);
         self.file = Some(file);
         Ok(())

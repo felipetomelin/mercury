@@ -1,6 +1,11 @@
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
+#[cfg(all(test, unix))]
+mod storage_security_tests {
+    include!("storage_security_tests.rs");
+}
+
 use tracing::warn;
 
 use crate::api::schema::InstalledPluginInfo;
@@ -19,7 +24,7 @@ fn registry_lock_path() -> PathBuf {
 fn with_registry_lock<T>(operation: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
     let lock_path = registry_lock_path();
     if let Some(parent) = lock_path.parent() {
-        std::fs::create_dir_all(parent)?;
+        crate::private_storage::create_directory(parent)?;
     }
     let lock = OpenOptions::new()
         .create(true)
@@ -57,25 +62,8 @@ fn resolve_write_target(path: &Path) -> std::io::Result<PathBuf> {
 
 fn save_json_to_path<T: serde::Serialize + ?Sized>(path: &Path, value: &T) -> std::io::Result<()> {
     let target = resolve_write_target(path)?;
-    let path = target.as_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let json = serde_json::to_string_pretty(value)?;
-    let tmp_path = path.with_extension("json.tmp");
-    std::fs::write(&tmp_path, json)?;
-    #[cfg(windows)]
-    if path.exists() {
-        if let Err(err) = std::fs::remove_file(path) {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(err);
-        }
-    }
-    if let Err(err) = std::fs::rename(&tmp_path, path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-    Ok(())
+    let json = serde_json::to_vec_pretty(value)?;
+    crate::private_storage::write(&target, &json)
 }
 
 pub fn save_to_path(path: &Path, plugins: &[InstalledPluginInfo]) -> std::io::Result<()> {
