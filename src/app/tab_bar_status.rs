@@ -200,7 +200,7 @@ impl App {
         let output = match result {
             Ok(output) => output,
             Err(error) => {
-                tracing::warn!(command = %runtime.command, error, "tab bar status command failed");
+                tracing::warn!(segment_index, error, "tab bar status command failed");
                 None
             }
         };
@@ -576,6 +576,50 @@ mod tests {
                 result: Ok(Some(ref output)),
             } if output == "final"
         ));
+    }
+
+    #[derive(Clone, Default)]
+    struct LogCapture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogCapture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn failed_status_command_log_does_not_contain_the_command() {
+        let mut app = test_app();
+        app.tab_bar_commands.push(TabBarCommandRuntime {
+            segment_index: 0,
+            command: "curl -H 'Authorization: Bearer SECRET-TOKEN-123' https://example.invalid"
+                .into(),
+            interval: Duration::from_secs(5),
+            timeout: Duration::from_secs(1),
+            next_run_at: std::time::Instant::now(),
+            task: None,
+        });
+        let capture = LogCapture::default();
+        let writer = capture.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            app.handle_tab_bar_command_finished(
+                app.tab_bar_status_generation,
+                0,
+                Err("exited with exit status: 1".into()),
+            );
+        });
+        let logged = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        assert!(logged.contains("tab bar status command failed"), "{logged}");
+        assert!(!logged.contains("SECRET-TOKEN-123"), "{logged}");
+        assert!(!logged.contains("curl"), "{logged}");
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
