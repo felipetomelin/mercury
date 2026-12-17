@@ -27,7 +27,7 @@ impl Fixture {
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&root).unwrap();
-        let target = root.join("AGENTS.md");
+        let target = root.join("Memory.md");
         fs::write(&target, b"original bytes").unwrap();
         Self { root, target }
     }
@@ -40,7 +40,7 @@ impl Fixture {
         Policy::new(vec![TargetPolicy {
             id: "instructions".into(),
             path: self.target.clone(),
-            kind: TargetKind::Instructions,
+            kind: TargetKind::Memory,
             max_bytes: 1024,
         }])
         .unwrap()
@@ -63,6 +63,59 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+
+#[test]
+fn instructions_and_skills_are_only_proposed_even_through_direct_apply() {
+    for (kind, name) in [
+        (TargetKind::Instructions, "AGENTS.md"),
+        (TargetKind::Skill, "SKILL.md"),
+    ] {
+        let mut fixture = Fixture::new();
+        fixture.target = fixture.root.join(name);
+        fs::write(&fixture.target, b"original bytes").unwrap();
+        let policy = Policy::new(vec![TargetPolicy {
+            id: "instructions".into(),
+            path: fixture.target.clone(),
+            kind,
+            max_bytes: 1024,
+        }])
+        .unwrap();
+        let mut changes = fixture.changes();
+        let record = changes
+            .apply(&policy, true, fixture.proposal(), &fixture.expected_hash())
+            .unwrap();
+        assert_eq!(
+            fs::read(&fixture.target).unwrap(),
+            b"original bytes",
+            "generated instructions must not be written before human diff approval"
+        );
+        assert_eq!(
+            changes.storage().read_after_snapshot(&record).unwrap(),
+            b"new bytes"
+        );
+        assert!(
+            changes.storage().pending().unwrap().is_empty(),
+            "proposals must never enter crash recovery"
+        );
+        drop(changes);
+        let mut changes = fixture.changes();
+        assert_eq!(changes.reconcile().unwrap(), 0);
+        assert_eq!(
+            changes.storage().get(&record.id).unwrap().unwrap().status,
+            ChangeStatus::Proposed
+        );
+        assert_eq!(changes.storage().status().unwrap().changes.proposed, 1);
+        assert!(Storage::open(&fixture.data())
+            .unwrap()
+            .transition(&record.id, ChangeStatus::Proposed, ChangeStatus::Applied)
+            .is_err());
+        assert!(matches!(
+            changes.undo(&record.id),
+            Err(ChangeError::InvalidState)
+        ));
+        assert_eq!(fs::read(&fixture.target).unwrap(), b"original bytes");
     }
 }
 

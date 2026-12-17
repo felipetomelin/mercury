@@ -32,6 +32,7 @@ pub enum PipelineError {
 #[derive(Debug)]
 pub struct ReviewOutcome {
     pub applied_ids: Vec<String>,
+    pub proposed_ids: Vec<String>,
     pub observed_cost_usd: Option<f64>,
 }
 
@@ -73,6 +74,7 @@ pub async fn review_session(
         } => return Err(PipelineError::Disabled),
     };
     let mut applied_ids = Vec::with_capacity(result.proposals.len());
+    let mut proposed_ids = Vec::new();
     let mut cron_after_hashes = HashMap::new();
     for mut proposal in result.proposals {
         if !is_enabled() {
@@ -121,10 +123,15 @@ pub async fn review_session(
         if target.kind == crate::policy::TargetKind::CronJob {
             cron_after_hashes.insert(target.path.clone(), applied.after_hash.clone());
         }
-        applied_ids.push(applied.id);
+        if applied.status == crate::storage::ChangeStatus::Proposed {
+            proposed_ids.push(applied.id);
+        } else {
+            applied_ids.push(applied.id);
+        }
     }
     Ok(ReviewOutcome {
         applied_ids,
+        proposed_ids,
         observed_cost_usd: result.observed_cost_usd,
     })
 }

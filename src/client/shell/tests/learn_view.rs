@@ -155,6 +155,26 @@ fn learn_tab_lists_redacted_metadata_and_hides_terminal_surface() {
 }
 
 #[test]
+fn pending_instruction_detail_points_to_local_review_without_an_approval_action() {
+    let mut state = opened();
+    state.learn_view.changes[0].status = "proposed".into();
+    state.handle_input_bytes(b"\r");
+    let frame = state.compose(110, 30).unwrap();
+    let text = frame
+        .cells
+        .iter()
+        .map(|cell| cell.symbol.as_str())
+        .collect::<String>();
+    assert!(text.contains("mercury learn review"), "{text}");
+    assert!(text.contains("Não aplicada"), "{text}");
+    assert!(!text.contains("u duas vezes para reverter"), "{text}");
+    assert!(requests(&state.handle_input_bytes(b"u")).is_empty());
+    assert!(requests(&state.handle_input_bytes(b"u")).is_empty());
+    assert!(state.learn_view.confirm_undo_id.is_none());
+    assert!(requests(&state.handle_input_bytes(b"a")).is_empty());
+}
+
+#[test]
 fn detail_renders_structural_diff_and_undo_requires_second_u() {
     let mut state = opened();
     let open = state.handle_input_bytes(b"\r");

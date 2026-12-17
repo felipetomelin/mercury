@@ -35,7 +35,7 @@ pub(super) fn render_learn_view(
         Some(runtime) if !runtime.enabled => "Learn · pausado",
         Some(runtime) if !runtime.external_allowed => "Learn · modelos aguardam autorização",
         Some(runtime) if !runtime.worker_running => "Learn · revisor indisponível",
-        _ => "Learn · alterações automáticas",
+        _ => "Learn · alterações e propostas",
     };
     put_text(
         buffer,
@@ -94,7 +94,15 @@ pub(super) fn render_learn_view(
     if area.height < 3 {
         return;
     }
+    let pending_proposal = state.page == LearnPage::Detail
+        && state
+            .changes
+            .get(state.selected)
+            .is_some_and(|change| change.status == "proposed");
     let hint = match state.page {
+        LearnPage::Detail if pending_proposal => {
+            "Proposta · revisão local: mercury learn review ID  Esc voltar"
+        }
         LearnPage::List => {
             "↑↓ selecionar  Enter detalhe  t gatilhos  m métricas  r atualizar  q sair"
         }
@@ -103,6 +111,7 @@ pub(super) fn render_learn_view(
         LearnPage::Metrics => "↑↓ amostras  m/Esc alterações  r atualizar  q sair",
     };
     let compact_hint = match state.page {
+        LearnPage::Detail if pending_proposal => "mercury learn review ID · Esc voltar",
         LearnPage::List => "Enter detalhe  t gatilhos  m métricas  q sair",
         LearnPage::Detail => "u duas vezes para reverter  Esc voltar",
         LearnPage::Triggers => "↑↓ gatilhos  Esc alterações  q sair",
@@ -357,6 +366,9 @@ fn render_detail(
         format!("Estado: {}", change.status),
         format!("Criada em (ms UTC): {}", change.created_at_ms),
     ];
+    if change.status == "proposed" {
+        lines.push("Não aplicada · aprovação humana do diff pendente (ADR 0007)".to_owned());
+    }
     if state.confirm_undo_id.as_deref() == Some(change.id.as_str()) {
         lines.push("Confirmar undo: pressione u novamente; Esc cancela".to_owned());
     }

@@ -23,6 +23,26 @@ flowchart LR
   F --> H[Grafo incremental opcional por modelo]
 ```
 
+## Instructions/Skill: revisão humana do diff (D03)
+
+Desde a decisão de 2026-12-17, targets `instructions` e `skill` explícitos
+somente geram propostas no ledger, com status `proposed` e snapshots privados.
+Nenhum desses arquivos é escrito automaticamente, inclusive pela curadoria.
+Memória gerenciada continua ativa e reversível; proposta de conhecimento não é
+uma validação humana. Route/Cron mantêm suas políticas existentes.
+
+Use `mercury learn list` ou a aba Learn para encontrar a proposta e
+`mercury learn review ID` no mesmo namespace local para ver o diff completo.
+Esse comando não usa o socket, recusa destino remoto e exibe conteúdo escapado,
+caminho e hashes antes/depois. `learn diff` e a TUI continuam mostrando somente
+o resumo redigido. Revisar não aprova nem escreve. Não existe `learn approve`:
+a aplicação está bloqueada até existir um canal de entrada humana autenticada,
+pois agente, stdin ou PTY não comprovam aprovação humana. Contrato e dependência
+E01 em `docs/adr/0007-learn-human-diff-approval.md`. As propostas não entram em
+undo ou recuperação de escrita interrompida; alterações antigas aplicadas ainda
+podem ser revertidas. As contagens públicas existentes não incluem um contador
+de propostas; consulte as linhas `proposed` da listagem.
+
 ## Configurar uma instalação
 
 O arquivo ativo é o indicado pelo Mercury na instalação/namespace em uso.

@@ -187,7 +187,7 @@ async fn disabling_during_review_cancels_before_any_target_write() {
 }
 
 #[tokio::test]
-async fn completed_fixture_session_applies_and_undoes_exact_original_bytes() {
+async fn completed_instruction_review_stays_pending_without_reporting_applied() {
     let fixture = Fixture::new();
     let mut changes = fixture.changes();
     let outcome = review_session(
@@ -200,11 +200,19 @@ async fn completed_fixture_session_applies_and_undoes_exact_original_bytes() {
     .await
     .unwrap();
 
-    assert_eq!(outcome.applied_ids.len(), 1);
+    assert!(
+        outcome.applied_ids.is_empty(),
+        "a pending proposal is not an applied change"
+    );
+    assert_eq!(outcome.proposed_ids.len(), 1);
     assert_eq!(outcome.observed_cost_usd, Some(0.01));
-    assert_eq!(fs::read(&fixture.target).unwrap(), b"After");
-    changes.undo(&outcome.applied_ids[0]).unwrap();
     assert_eq!(fs::read(&fixture.target).unwrap(), b"Before");
+    let records = changes.storage().list_recent(10).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        changes.storage().read_after_snapshot(&records[0]).unwrap(),
+        b"After"
+    );
 }
 
 #[tokio::test]
