@@ -154,7 +154,9 @@ impl CronService {
             info!(job_id = %run.job.id, run_id = %run.id, "cron job succeeded");
             true
         };
-        if !should_notify || body.contains("[SILENT]") {
+        // `[SILENT]` is honoured only for successful runs: output text must not
+        // be able to hide a failure.
+        if !should_notify || (success && body.contains("[SILENT]")) {
             return Ok(None);
         }
         Ok(Some(DeliveryMessage {
@@ -1080,6 +1082,58 @@ mod tests {
         assert!(delivery.is_none());
         let row = cron.scheduler.ledger().get_run(&run.id).unwrap().unwrap();
         assert_eq!(row.status, "success");
+        assert!(fs::read_to_string(row.output_path.unwrap())
+            .unwrap()
+            .contains("[SILENT]"));
+        drop(cron);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn silent_marker_does_not_hide_a_failed_run() {
+        let root = std::env::temp_dir().join(format!(
+            "mercury-silent-fail-cron-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let now = OffsetDateTime::now_utc();
+        let mut cron = CronService::open(&root, now).unwrap();
+        let job = Job::new(
+            "silent".into(),
+            "every 1h",
+            UtcOffset::UTC,
+            now,
+            JobTarget::Script {
+                program: "/bin/echo".into(),
+                args: Vec::new(),
+            },
+        )
+        .unwrap();
+        let job_id = job.id.clone();
+        cron.scheduler.add(job).unwrap();
+        let run = cron.scheduler.run_now(&job_id, now).unwrap();
+        cron.scheduler.mark_running(&run.id, now).unwrap();
+        let delivery = cron
+            .finish(
+                &run,
+                Ok(CommandOutput {
+                    success: false,
+                    exit_code: Some(1),
+                    text: "[SILENT] result".into(),
+                    truncated: false,
+                    observed_usage: None,
+                }),
+                now,
+                false,
+                None,
+            )
+            .unwrap();
+        assert!(delivery.is_some(), "[SILENT] must not hide a failed run");
+        let row = cron.scheduler.ledger().get_run(&run.id).unwrap().unwrap();
+        assert_eq!(row.status, "failure");
         assert!(fs::read_to_string(row.output_path.unwrap())
             .unwrap()
             .contains("[SILENT]"));
