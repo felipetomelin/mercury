@@ -602,19 +602,30 @@ fn probe(program: &Path, args: &[&str], max_bytes: usize, cancel: &AtomicBool) -
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command.spawn()?;
     let out = child.stdout.take().ok_or(Error::Unavailable)?;
     let reader = std::thread::spawn(move || bounded(out, max_bytes));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader.join();
+            stop_probe(&mut child);
             return Err(Error::Unavailable);
         }
         match child.try_wait() {
             Ok(Some(status)) => {
+                // A probe may exit while descendants still own its stdout.
+                stop_probe(&mut child);
+                while !reader.is_finished() {
+                    if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
+                        return Err(Error::Unavailable);
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 let bytes = reader.join().map_err(|_| Error::Unavailable)??;
                 if !status.success() {
                     return Err(Error::Unavailable);
@@ -623,14 +634,25 @@ fn probe(program: &Path, args: &[&str], max_bytes: usize, cancel: &AtomicBool) -
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
+                stop_probe(&mut child);
                 return Err(Error::Unavailable);
             }
         }
     }
 }
+
+fn stop_probe(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(all(test, unix))]
+#[path = "probe_tests.rs"]
+mod probe_tests;
 
 fn numeric_usage(value: &Value) -> Value {
     let mut out = serde_json::Map::new();
