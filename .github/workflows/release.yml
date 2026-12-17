@@ -23,6 +23,8 @@ jobs:
       matrix: ${{ steps.meta.outputs.matrix }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Test Zig download integrity guards (offline)
+        run: python3 scripts/release/test_zig_integrity.py -v
       - name: Validate tag and select build matrix
         id: meta
         shell: bash
@@ -73,9 +75,30 @@ jobs:
           ZIG_EXT: ${{ matrix.zig_ext }}
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/zig.$ZIG_EXT" \
+          # SHA-256 of each Zig 0.16.0 archive, checked in with the code (from
+          # https://ziglang.org/download/index.json). The hash is never fetched
+          # from the host that serves the archive, and an unknown platform fails
+          # closed: nothing is extracted or executed before the check passes.
+          case "$ZIG_FOLDER" in
+            zig-aarch64-macos-0.16.0) expected=b23d70deaa879b5c2d486ed3316f7eaa53e84acf6fc9cc747de152450d401489 ;;
+            zig-x86_64-macos-0.16.0) expected=0387557ed1877bc6a2e1802c8391953baddba76081876301c522f52977b52ba7 ;;
+            zig-x86_64-linux-0.16.0) expected=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00 ;;
+            zig-aarch64-linux-0.16.0) expected=ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17 ;;
+            *) echo "no pinned SHA-256 for $ZIG_FOLDER" >&2; exit 1 ;;
+          esac
+          archive="$RUNNER_TEMP/zig.$ZIG_EXT"
+          curl --fail --location --retry 3 --output "$archive" \
             "https://ziglang.org/download/${ZIG_VERSION}/${ZIG_FOLDER}.${ZIG_EXT}"
-          tar -xf "$RUNNER_TEMP/zig.$ZIG_EXT" -C "$RUNNER_TEMP"
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum < "$archive" | cut -d' ' -f1)"
+          else
+            actual="$(shasum -a 256 < "$archive" | cut -d' ' -f1)"
+          fi
+          if [ "$actual" != "$expected" ]; then
+            echo "zig checksum mismatch for $ZIG_FOLDER: expected $expected, got $actual" >&2
+            exit 1
+          fi
+          tar -xf "$archive" -C "$RUNNER_TEMP"
           zig_bin="$RUNNER_TEMP/$ZIG_FOLDER/zig"
           cache="$RUNNER_TEMP/zig-cache"
           "$zig_bin" version
@@ -160,8 +183,27 @@ jobs:
           done
           # the main package lists every platform; verify all five were packed
           test "$(ls dist/ftomelin-mercury-*.tgz | wc -l)" -ge 2
-      - name: Agent-detection catalog assets (served from this release, sha256 pinned in latest.json)
+      - name: Catalog signing publisher regression tests (synthetic keys only)
+        run: python3 -m unittest scripts.release.test_catalog_signing
+      - name: Agent-detection catalog assets
         run: python3 scripts/release/manifest.py catalog --dir dist
+      - name: Sign agent-detection catalog (optional until owner provisions key)
+        shell: bash
+        env:
+          MERCURY_CATALOG_SIGNING_KEY_PEM: ${{ secrets.MERCURY_CATALOG_SIGNING_KEY_PEM }}
+          MERCURY_CATALOG_SIGNING_EPOCH: ${{ vars.MERCURY_CATALOG_SIGNING_EPOCH }}
+        run: |
+          if [ -z "$MERCURY_CATALOG_SIGNING_KEY_PEM" ]; then
+            echo '::warning::Catalog signing unconfigured; hardened clients use bundled manifests.'
+            exit 0
+          fi
+          test -n "$MERCURY_CATALOG_SIGNING_EPOCH"
+          test "$GITHUB_RUN_ATTEMPT" -lt 1000
+          CATALOG_VERSION=$(python3 -c 'import os; print(int(os.environ["GITHUB_RUN_ID"]) * 1000 + int(os.environ["GITHUB_RUN_ATTEMPT"]))')
+          python3 scripts/release/catalog_signing.py \
+            --catalog dist/agent-detection-index.toml \
+            --key-env MERCURY_CATALOG_SIGNING_KEY_PEM \
+            --epoch "$MERCURY_CATALOG_SIGNING_EPOCH" --version "$CATALOG_VERSION"
       - name: SHA256SUMS
         run: python3 scripts/release/manifest.py sums --dir dist
       - name: Release notes

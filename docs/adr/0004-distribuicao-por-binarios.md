@@ -23,3 +23,19 @@ Windows nativo fica fora do release por enquanto. O CI real mostrou que o Zig 0.
   marcar o arquivo com quarentena, mas isso nao foi medido com o artefato real.
   O ditado por voz depende de chave de permissao do microfone e precisara de
   assinatura quando sair da espera.
+
+## Catalogo de deteccao de agentes: limite de confianca
+
+O catalogo (`agent-detection-index.toml` + manifestos) e verificado por SHA-256
+em cadeia (`latest.json` -> indice -> manifestos), todos publicados na mesma
+release. Isso detecta mistura acidental e alteracao parcial, mas **nao
+autentica o publicador**: quem edita os assets da release recalcula os tres
+elos. Barreiras minimas em vigor: o hash de cada entrada e conferido tambem
+no override de mirror; uma versao de manifesto datada mais de 2 dias a frente do
+relogio local e recusada; e um cache ja envenenado com versao futura e
+descartado na proxima verificacao do catalogo fixado, o que remove o
+envenenamento persistente. Decisao pendente do dono: assinatura do catalogo
+com chave publica embutida no binario (ou verificacao da atestacao do GitHub
+com identidade do workflow), com epoch/expiracao. Ate la, o impacto de um
+publicador comprometido fica limitado a regras de deteccao (estado/indicador),
+nunca a execucao de comandos.

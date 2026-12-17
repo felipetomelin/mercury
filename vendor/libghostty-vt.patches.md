@@ -217,3 +217,39 @@ just test-one kitty_file_image_survives
 (cd vendor/libghostty-vt && zig build test-lib-vt -Dtest-filter='experimental PNG')
 just check
 ```
+
+## 0008 non-blocking read-only open in the POSIX tinyio backend
+
+status: active
+
+patch: `vendor/patches/libghostty-vt/0008-nonblocking-readonly-open.patch`
+
+upstream discussion: not opened
+
+upstream pr: not opened
+
+vendored base: `44f2a44df7e8c4a0c6df3f7d872ef3d7ead88e51`
+
+local files:
+
+- `vendor/libghostty-vt/src/lib/tinyio/posix.zig`
+
+reason: the Kitty graphics file medium (`t=f`/`t=t`) opens an application-chosen
+path while the pane's parser holds its mutex. A read-only `open(2)` of a FIFO
+with no writer blocks forever without `O_NONBLOCK`, freezing that pane. Read-only
+opens now pass `O_NONBLOCK`, which is a no-op for regular files; the existing
+`file.stat` check in `graphics_image.zig` then rejects anything that is not a
+regular file before a single byte is read. Other tinyio callers open regular
+files or directories and are unaffected.
+
+remove when: upstream opens Kitty graphics files without blocking on FIFOs or
+validates the file kind before a blocking open, and
+`kitty_file_medium_does_not_block_on_fifo_without_writer` passes without this patch.
+
+verification:
+
+```sh
+cargo test -p ghostty-vt kitty_file_medium_does_not_block_on_fifo_without_writer
+just test-one kitty_file_image_survives
+just maintenance-test
+```

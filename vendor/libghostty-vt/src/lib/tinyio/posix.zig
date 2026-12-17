@@ -79,6 +79,11 @@ pub fn dirOpenFile(
     if (@hasField(posix.O, "CLOEXEC")) flags.CLOEXEC = true;
     if (@hasField(posix.O, "LARGEFILE")) flags.LARGEFILE = true;
     if (@hasField(posix.O, "NOCTTY")) flags.NOCTTY = !options.allow_ctty;
+    // A read-only open of a FIFO with no writer blocks forever without
+    // O_NONBLOCK, which would stall a terminal parser that opens a path an
+    // application controls. The flag is a no-op for regular files; callers
+    // validate the file kind after the open and reject anything else.
+    if (options.mode == .read_only and @hasField(posix.O, "NONBLOCK")) flags.NONBLOCK = true;
     if (@hasField(posix.O, "PATH")) flags.PATH = options.path_only;
     if (@hasField(posix.O, "RESOLVE_BENEATH")) flags.RESOLVE_BENEATH = options.resolve_beneath;
 
