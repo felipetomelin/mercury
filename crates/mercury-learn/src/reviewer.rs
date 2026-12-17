@@ -507,19 +507,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn sensitive(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    [
-        "-----begin private key-----",
-        "sk-ant-",
-        "ghp_",
-        "github_pat_",
-        "-----begin rsa private key-----",
-        "-----begin openssh private key-----",
-        "authorization: bearer ",
-        "akia",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
+    mercury_knowledge::backend::contains_recognizable_secret(value)
 }
 
 fn private_workdir(path: &Path) -> Result<(), ReviewError> {

@@ -1417,6 +1417,7 @@ dependencies = [
  "libc",
  "mercury-router",
  "mercury-usage",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1430,6 +1431,7 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "mercury-cron",
+ "mercury-knowledge",
  "mercury-router",
  "rusqlite",
  "serde",
