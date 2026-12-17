@@ -433,6 +433,8 @@ fn other_platforms_report_the_feature_as_unavailable() {
     // Without an injected backend, a platform without support says so in the UI.
     let mut config = Config::default();
     config.voice.enabled = true;
+    // The unavailable-platform assertion below checks the Portuguese UI copy.
+    config.ui.language = Language::PtBr;
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
     state.set_snapshot(Box::new(snapshot()));
     state.set_pane_surface(surface());
