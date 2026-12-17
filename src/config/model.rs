@@ -261,6 +261,11 @@ pub struct TerminalConfig {
     pub new_cwd: NewTerminalCwdConfig,
     /// Render Kitty graphics in compatible outer terminals. Default: true.
     pub kitty_graphics: Option<bool>,
+    /// Let programs running in panes set the clipboard with OSC 52. Off by
+    /// default: any pane (including background ones) could otherwise replace
+    /// what the user pastes next. Mercury's own copy actions are unaffected.
+    /// Default: false.
+    pub allow_osc52: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2083,6 +2088,13 @@ pane_history = true
         let config: Config = toml::from_str(toml).unwrap();
 
         assert!(config.experimental.pane_history);
+    }
+
+    #[test]
+    fn osc52_clipboard_writes_are_off_unless_opted_in() {
+        assert!(!Config::default().terminal.allow_osc52);
+        let config: Config = toml::from_str("[terminal]\nallow_osc52 = true\n").unwrap();
+        assert!(config.terminal.allow_osc52);
     }
 
     #[test]
