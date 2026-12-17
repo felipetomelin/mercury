@@ -6616,6 +6616,7 @@ fn clipboard_write_targets_foreground_client_only() {
     );
     server.foreground_client_id = Some(2);
     server.sync_foreground_client_state();
+    server.app.state.allow_osc52 = true;
 
     let changed = server.handle_internal_event_with_forwarding(AppEvent::ClipboardWrite {
         content: b"test".to_vec(),
@@ -6635,6 +6636,36 @@ fn clipboard_write_targets_foreground_client_only() {
             .recv_timeout(Duration::from_millis(50))
             .is_err(),
         "background client should not receive clipboard writes"
+    );
+}
+
+#[test]
+fn clipboard_write_is_dropped_unless_osc52_is_allowed() {
+    let mut server = test_headless_server();
+    let (foreground_tx, foreground_control_rx, _foreground_rx) = test_client_writer();
+    server.clients.insert(
+        1,
+        ClientConnection::new(
+            (80, 24),
+            crate::kitty_graphics::HostCellSize::default(),
+            1,
+            RenderEncoding::SemanticFrame,
+            Some(foreground_tx),
+        ),
+    );
+    server.foreground_client_id = Some(1);
+    assert!(!server.app.state.allow_osc52, "default must be off");
+
+    let changed = server.handle_internal_event_with_forwarding(AppEvent::ClipboardWrite {
+        content: b"hostile".to_vec(),
+    });
+
+    assert!(!changed);
+    assert!(
+        foreground_control_rx
+            .recv_timeout(Duration::from_millis(50))
+            .is_err(),
+        "OSC 52 must not reach the client by default"
     );
 }
 
@@ -6668,6 +6699,7 @@ fn clipboard_write_failed_foreground_send_removes_client_without_visual_change()
         ),
     );
     server.foreground_client_id = Some(1);
+    server.app.state.allow_osc52 = true;
 
     let changed = server.handle_internal_event_with_forwarding(AppEvent::ClipboardWrite {
         content: b"test".to_vec(),

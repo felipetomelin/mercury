@@ -28,20 +28,31 @@ pub trait Model {
     fn structured(&self, task: &str, input: &Value, schema: &Value) -> Result<Value>;
 }
 /// Conservative screening for automation, not exhaustive secret detection.
+/// Covers common token formats, bearer/JWT credentials, PEM private keys,
+/// URLs with embedded credentials and `password=`-style assignments.
 pub fn contains_recognizable_secret(text: &str) -> bool {
-    let text = text.to_ascii_lowercase();
-    [
-        "-----begin private key-----",
-        "-----begin rsa private key-----",
-        "-----begin openssh private key-----",
-        "sk-ant-",
-        "ghp_",
-        "github_pat_",
-        "authorization: bearer ",
-        "akia",
-    ]
-    .iter()
-    .any(|needle| text.contains(needle))
+    static PATTERNS: std::sync::OnceLock<regex::RegexSet> = std::sync::OnceLock::new();
+    PATTERNS
+        .get_or_init(|| {
+            regex::RegexSet::new([
+                r"(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----",
+                r"(?i)sk-ant-",
+                r"\bsk-[A-Za-z0-9_-]{20,}",
+                r"(?i)ghp_",
+                r"(?i)github_pat_",
+                r"\bgh[ousr]_[A-Za-z0-9]{20,}",
+                r"\bglpat-[A-Za-z0-9_-]{20,}",
+                r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
+                r"(?i)\b(AKIA|ASIA)[0-9A-Z]{16}\b",
+                r"(?i)authorization\s*:\s*(bearer|basic|token)\s+\S",
+                r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}",
+                r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+                r"(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@",
+                r#"(?i)\b(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["']?[^\s"']{8,}"#,
+            ])
+            .expect("secret patterns compile")
+        })
+        .is_match(text)
 }
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 pub struct NativeModel<'a> {
@@ -591,19 +602,30 @@ fn probe(program: &Path, args: &[&str], max_bytes: usize, cancel: &AtomicBool) -
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command.spawn()?;
     let out = child.stdout.take().ok_or(Error::Unavailable)?;
     let reader = std::thread::spawn(move || bounded(out, max_bytes));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader.join();
+            stop_probe(&mut child);
             return Err(Error::Unavailable);
         }
         match child.try_wait() {
             Ok(Some(status)) => {
+                // A probe may exit while descendants still own its stdout.
+                stop_probe(&mut child);
+                while !reader.is_finished() {
+                    if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
+                        return Err(Error::Unavailable);
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 let bytes = reader.join().map_err(|_| Error::Unavailable)??;
                 if !status.success() {
                     return Err(Error::Unavailable);
@@ -612,14 +634,25 @@ fn probe(program: &Path, args: &[&str], max_bytes: usize, cancel: &AtomicBool) -
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
+                stop_probe(&mut child);
                 return Err(Error::Unavailable);
             }
         }
     }
 }
+
+fn stop_probe(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(all(test, unix))]
+#[path = "probe_tests.rs"]
+mod probe_tests;
 
 fn numeric_usage(value: &Value) -> Value {
     let mut out = serde_json::Map::new();
