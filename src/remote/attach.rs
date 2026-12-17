@@ -1,6 +1,11 @@
 //! Remote thin-client launcher over SSH command stdio.
 
-use super::{args::*, process::wait_with_output_timeout, restart_policy::*, shell_quote};
+use super::{
+    args::*,
+    process::{read_capped, wait_with_output_timeout, MAX_CAPTURED_STDERR, MAX_CAPTURED_STDOUT},
+    restart_policy::*,
+    shell_quote,
+};
 use base64::Engine as _;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -1014,6 +1019,10 @@ fn output_with_forwarded_stderr(mut child: Child, stdin: Option<&[u8]>) -> io::R
         .stderr
         .take()
         .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "ssh command stderr missing"))?;
+    let stdout_reader = child
+        .stdout
+        .take()
+        .map(|stdout| thread::spawn(move || read_capped(stdout, MAX_CAPTURED_STDOUT, || {})));
     let stderr_relay = thread::spawn(move || -> io::Result<Vec<u8>> {
         let mut captured = Vec::new();
         let mut buffer = [0_u8; 8 * 1024];
@@ -1024,7 +1033,9 @@ fn output_with_forwarded_stderr(mut child: Child, stdin: Option<&[u8]>) -> io::R
             if read == 0 {
                 break;
             }
-            captured.extend_from_slice(&buffer[..read]);
+            // Relay completo ao terminal; só a cópia capturada tem teto.
+            let room = MAX_CAPTURED_STDERR.saturating_sub(captured.len());
+            captured.extend_from_slice(&buffer[..read.min(room)]);
             if destination.write_all(&buffer[..read]).is_ok() {
                 let _ = destination.flush();
             }
@@ -1045,15 +1056,30 @@ fn output_with_forwarded_stderr(mut child: Child, stdin: Option<&[u8]>) -> io::R
     } else {
         Ok(())
     };
-    let output_result = child.wait_with_output();
+    let status_result = child.wait();
+    let stdout_result = match stdout_reader {
+        Some(reader) => reader
+            .join()
+            .map_err(|_| io::Error::other("ssh stdout reader panicked"))?,
+        None => Ok((Vec::new(), false)),
+    };
     let stderr_result = stderr_relay
         .join()
         .map_err(|_| io::Error::other("ssh stderr relay panicked"))?;
 
-    let mut output = output_result?;
+    let status = status_result?;
     write_result?;
-    output.stderr = stderr_result?;
-    Ok(output)
+    let (stdout, overflowed) = stdout_result?;
+    if overflowed {
+        return Err(io::Error::other(
+            "ssh command output exceeded the capture limit",
+        ));
+    }
+    Ok(Output {
+        status,
+        stdout,
+        stderr: stderr_result?,
+    })
 }
 
 fn normalize_remote_output(mut output: Output) -> io::Result<Output> {
