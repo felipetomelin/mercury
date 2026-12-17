@@ -183,8 +183,27 @@ jobs:
           done
           # the main package lists every platform; verify all five were packed
           test "$(ls dist/ftomelin-mercury-*.tgz | wc -l)" -ge 2
-      - name: Agent-detection catalog assets (served from this release, sha256 pinned in latest.json)
+      - name: Catalog signing publisher regression tests (synthetic keys only)
+        run: python3 -m unittest scripts.release.test_catalog_signing
+      - name: Agent-detection catalog assets
         run: python3 scripts/release/manifest.py catalog --dir dist
+      - name: Sign agent-detection catalog (optional until owner provisions key)
+        shell: bash
+        env:
+          MERCURY_CATALOG_SIGNING_KEY_PEM: ${{ secrets.MERCURY_CATALOG_SIGNING_KEY_PEM }}
+          MERCURY_CATALOG_SIGNING_EPOCH: ${{ vars.MERCURY_CATALOG_SIGNING_EPOCH }}
+        run: |
+          if [ -z "$MERCURY_CATALOG_SIGNING_KEY_PEM" ]; then
+            echo '::warning::Catalog signing unconfigured; hardened clients use bundled manifests.'
+            exit 0
+          fi
+          test -n "$MERCURY_CATALOG_SIGNING_EPOCH"
+          test "$GITHUB_RUN_ATTEMPT" -lt 1000
+          CATALOG_VERSION=$(python3 -c 'import os; print(int(os.environ["GITHUB_RUN_ID"]) * 1000 + int(os.environ["GITHUB_RUN_ATTEMPT"]))')
+          python3 scripts/release/catalog_signing.py \
+            --catalog dist/agent-detection-index.toml \
+            --key-env MERCURY_CATALOG_SIGNING_KEY_PEM \
+            --epoch "$MERCURY_CATALOG_SIGNING_EPOCH" --version "$CATALOG_VERSION"
       - name: SHA256SUMS
         run: python3 scripts/release/manifest.py sums --dir dist
       - name: Release notes

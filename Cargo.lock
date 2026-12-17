@@ -1370,6 +1370,7 @@ dependencies = [
  "ratatui",
  "regex",
  "reqwest",
+ "ring",
  "schemars",
  "serde",
  "serde_ignored",
