@@ -203,6 +203,8 @@ const TERMINAL_DATA_COLOR_FOREGROUND: ffi::GhosttyTerminalData = 18;
 const TERMINAL_DATA_COLOR_CURSOR: ffi::GhosttyTerminalData = 20;
 
 const KITTY_IMAGE_STORAGE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+/// Same per-side cap the vendored Kitty graphics code applies (`max_dimension`).
+const PNG_MAX_DIMENSION: u32 = 10_000;
 const APC_MAX_BYTES: usize = 16 * 1024 * 1024;
 const APC_MAX_BYTES_KITTY: usize = 16 * 1024 * 1024;
 pub const KITTY_UNICODE_PLACEHOLDER: u32 = 0x10EEEE;
@@ -755,6 +757,16 @@ fn decode_png_rgba(bytes: &[u8]) -> Option<DecodedPng> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().ok()?;
+    // The IHDR is attacker controlled: bound the decode and the RGBA copy before allocating.
+    let (width, height) = (reader.info().width, reader.info().height);
+    let rgba_bytes = u64::from(width) * u64::from(height) * 4;
+    if width > PNG_MAX_DIMENSION
+        || height > PNG_MAX_DIMENSION
+        || rgba_bytes > KITTY_IMAGE_STORAGE_LIMIT_BYTES
+        || reader.output_buffer_size() as u64 > KITTY_IMAGE_STORAGE_LIMIT_BYTES
+    {
+        return None;
+    }
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).ok()?;
     let frame = &buf[..info.buffer_size()];
