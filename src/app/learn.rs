@@ -1251,7 +1251,16 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(fs::read(&target).unwrap(), b"After");
+        assert_eq!(fs::read(&target).unwrap(), b"Before");
+        let storage = Storage::open(&fixture.data()).unwrap();
+        let records = storage.list_recent(10).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(
+            records[0].status,
+            mercury_learn::storage::ChangeStatus::Proposed
+        );
+        assert_eq!(storage.read_after_snapshot(&records[0]).unwrap(), b"After");
+        drop(storage);
         let invalid_transcript = fixture.0.join("session-2.jsonl");
         fs::write(
             &invalid_transcript,
@@ -1496,7 +1505,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn weekly_curator_deduplicates_allowlisted_skill_without_model_or_transcript() {
+    fn weekly_curator_proposes_skill_deduplication_without_model_or_transcript() {
         let fixture = Fixture::new();
         let first = fixture.0.join("skills/a/SKILL.md");
         let second = fixture.0.join("skills/b/SKILL.md");
@@ -1541,15 +1550,20 @@ mod tests {
         }
         worker.shutdown();
         assert_eq!(fs::read(&first).unwrap(), original);
-        assert!(fs::read_to_string(&second)
-            .unwrap()
-            .contains("Archived skill"));
+        assert_eq!(fs::read(&second).unwrap(), original);
         let storage = Storage::open(&fixture.data()).unwrap();
         let records = storage.list_recent(10).unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].target_id, "second");
         let mut changes = Changes::new(storage);
-        changes.undo(&records[0].id).unwrap();
+        assert_eq!(
+            records[0].status,
+            mercury_learn::storage::ChangeStatus::Proposed
+        );
+        assert!(matches!(
+            changes.undo(&records[0].id),
+            Err(mercury_learn::ChangeError::InvalidState)
+        ));
         assert_eq!(fs::read(&second).unwrap(), original);
     }
 }

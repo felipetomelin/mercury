@@ -205,7 +205,7 @@ fn learn_socket_inspects_redacted_change_and_undoes_exact_fixture_bytes() {
     let policy = Policy::new(vec![TargetPolicy {
         id: "instructions".into(),
         path: target.clone(),
-        kind: TargetKind::Instructions,
+        kind: TargetKind::Memory,
         max_bytes: 1024,
     }])
     .unwrap();
@@ -859,7 +859,7 @@ fn learn_cli_show_diff_text_undo_and_unknown_id_over_a_synthetic_ledger() {
     let policy = Policy::new(vec![TargetPolicy {
         id: "instructions".into(),
         path: target.clone(),
-        kind: TargetKind::Instructions,
+        kind: TargetKind::Memory,
         max_bytes: 1024,
     }])
     .unwrap();
@@ -945,6 +945,65 @@ fn learn_cli_show_diff_text_undo_and_unknown_id_over_a_synthetic_ledger() {
     );
     assert!(!again.status.success());
     assert!(String::from_utf8_lossy(&again.stderr).contains("learn_invalid_state"));
+
+    // D03: the same configured path as Instructions only creates a proposal.
+    let policy = Policy::new(vec![TargetPolicy {
+        id: "instructions".into(),
+        path: target.clone(),
+        kind: TargetKind::Instructions,
+        max_bytes: 1024,
+    }])
+    .unwrap();
+    let proposal = Changes::new(Storage::open(&config_home.join(app_dir).join("learn")).unwrap())
+        .apply(
+            &policy,
+            true,
+            Proposal {
+                target_id: "instructions".into(),
+                content: String::from_utf8(after.to_vec()).unwrap(),
+                reason: "private proposal reason".into(),
+                source: "test/cli".into(),
+            },
+            &hash(before),
+        )
+        .unwrap();
+    let review = cli_output(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &["learn", "review", &proposal.id],
+    );
+    assert!(review.status.success(), "{:?}", review.stderr);
+    let text = String::from_utf8(review.stdout).unwrap();
+    assert!(text.contains("NOT approved or applied"), "{text}");
+    assert!(
+        text.contains("-secret-before\\n") && text.contains("+secret-after\\n"),
+        "{text}"
+    );
+    assert!(text.contains(&proposal.before_hash) && text.contains(&proposal.after_hash));
+    let list = cli_output(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &["learn", "list", "--json"],
+    );
+    let listed: Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(listed["result"]["changes"][0]["status"], "proposed");
+    let undo = cli_output(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &["learn", "undo", &proposal.id],
+    );
+    assert!(!undo.status.success());
+    let approve = cli_output(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &["learn", "approve", &proposal.id],
+    );
+    assert_eq!(approve.status.code(), Some(2));
+    assert_eq!(fs::read(&target).unwrap(), before);
 
     cleanup_spawned_mercury(spawned, base);
 }

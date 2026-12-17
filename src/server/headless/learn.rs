@@ -578,6 +578,7 @@ fn to_info(record: ChangeRecord) -> LearnChangeInfo {
 
 fn status_name(status: ChangeStatus) -> &'static str {
     match status {
+        ChangeStatus::Proposed => "proposed",
         ChangeStatus::Prepared => "prepared",
         ChangeStatus::Applied => "applied",
         ChangeStatus::UndoPrepared => "undo_prepared",
@@ -693,7 +694,7 @@ mod tests {
         let policy = Policy::new(vec![TargetPolicy {
             id: "project".into(),
             path: target.clone(),
-            kind: TargetKind::Instructions,
+            kind: TargetKind::Memory,
             max_bytes: 4096,
         }])
         .unwrap();
@@ -791,7 +792,7 @@ mod tests {
         let policy = Policy::new(vec![TargetPolicy {
             id: "instructions".into(),
             path: target.clone(),
-            kind: TargetKind::Instructions,
+            kind: TargetKind::Memory,
             max_bytes: 1024,
         }])
         .unwrap();
@@ -1073,7 +1074,7 @@ mod tests {
         let policy = Policy::new(vec![TargetPolicy {
             id: "instructions".into(),
             path: target.clone(),
-            kind: TargetKind::Instructions,
+            kind: TargetKind::Memory,
             max_bytes: 1024,
         }])
         .unwrap();
@@ -1142,7 +1143,7 @@ mod tests {
         let policy = Policy::new(vec![TargetPolicy {
             id: "instructions".into(),
             path: target.clone(),
-            kind: TargetKind::Instructions,
+            kind: TargetKind::Memory,
             max_bytes: 1024,
         }])
         .unwrap();

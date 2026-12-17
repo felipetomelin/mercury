@@ -1,7 +1,7 @@
 use crate::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
+    fs,
     io::Read,
     path::{Component, Path},
     sync::atomic::{AtomicBool, Ordering},
@@ -24,16 +24,92 @@ pub(crate) fn check_components(path: &Path) -> Result<()> {
     Ok(())
 }
 use std::path::PathBuf;
+/// Opens the parent directory of `path` by walking each component with
+/// `openat(O_DIRECTORY|O_NOFOLLOW)` from `/`, so no ancestor can be swapped for
+/// a symlink after the walk. Returns the pinned parent and the final name.
+#[cfg(unix)]
+pub(crate) fn open_parent(path: &Path) -> Result<(fs::File, std::ffi::CString)> {
+    use std::{
+        ffi::CString,
+        os::unix::{
+            ffi::OsStrExt,
+            io::{AsRawFd, FromRawFd},
+        },
+    };
+    if !path.is_absolute() {
+        return Err(Error::UnsafePath);
+    }
+    let name = match path.components().next_back() {
+        Some(Component::Normal(n)) => CString::new(n.as_bytes()).map_err(|_| Error::UnsafePath)?,
+        _ => return Err(Error::UnsafePath),
+    };
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let root = CString::new("/").map_err(|_| Error::UnsafePath)?;
+    // SAFETY: valid NUL-terminated path; the fd is owned by the File below.
+    let fd = unsafe { libc::open(root.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(Error::Io(std::io::Error::last_os_error()));
+    }
+    // SAFETY: fd was just opened and is exclusively owned.
+    let mut dir = unsafe { fs::File::from_raw_fd(fd) };
+    let parent = path.parent().ok_or(Error::UnsafePath)?;
+    for c in parent.components() {
+        match c {
+            Component::RootDir => {}
+            Component::Normal(n) => {
+                let n = CString::new(n.as_bytes()).map_err(|_| Error::UnsafePath)?;
+                // SAFETY: dir is a live directory fd; n is NUL-terminated.
+                let fd = unsafe { libc::openat(dir.as_raw_fd(), n.as_ptr(), flags) };
+                if fd < 0 {
+                    return Err(Error::UnsafePath);
+                }
+                // SAFETY: fd was just opened and is exclusively owned.
+                dir = unsafe { fs::File::from_raw_fd(fd) };
+            }
+            _ => return Err(Error::UnsafePath),
+        }
+    }
+    Ok((dir, name))
+}
+#[cfg(test)]
+thread_local! {
+    pub(crate) static RACE_HOOK: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+pub(crate) fn race_point() {
+    RACE_HOOK.with(|h| {
+        if let Some(f) = h.borrow().as_ref() {
+            f()
+        }
+    });
+}
 pub(crate) fn read_safe(path: &Path, max: usize) -> Result<Vec<u8>> {
     check_components(path)?;
-    let mut o = OpenOptions::new();
-    o.read(true);
+    #[cfg(test)]
+    race_point();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let mut f = o.open(path)?;
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    #[cfg(unix)]
+    let (parent, name) = open_parent(path)?;
+    #[cfg(unix)]
+    let mut f = {
+        // SAFETY: parent is a live directory fd; name is NUL-terminated.
+        let fd = unsafe {
+            libc::openat(
+                parent.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+        // SAFETY: fd was just opened and is exclusively owned.
+        unsafe { fs::File::from_raw_fd(fd) }
+    };
+    #[cfg(not(unix))]
+    let mut f = fs::OpenOptions::new().read(true).open(path)?;
     let before = f.metadata()?;
     if !before.is_file() || before.len() > max as u64 {
         return Err(Error::Invalid("invalid or oversized knowledge file"));
@@ -44,18 +120,37 @@ pub(crate) fn read_safe(path: &Path, max: usize) -> Result<Vec<u8>> {
         return Err(Error::Invalid("oversized knowledge file"));
     }
     let after = f.metadata()?;
-    let current = fs::symlink_metadata(path)?;
+    #[cfg(unix)]
+    let (cur_ino, cur_dev, cur_symlink) = {
+        // SAFETY: zeroed stat is a valid out-buffer; parent/name are valid.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let rc = unsafe {
+            libc::fstatat(
+                parent.as_raw_fd(),
+                name.as_ptr(),
+                &mut st,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        if rc != 0 {
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+        (
+            st.st_ino as u64,
+            st.st_dev as u64,
+            st.st_mode & libc::S_IFMT == libc::S_IFLNK,
+        )
+    };
+    #[cfg(not(unix))]
+    let cur_symlink = fs::symlink_metadata(path)?.file_type().is_symlink();
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if before.ino() != current.ino() || before.dev() != current.dev() {
+        if before.ino() != cur_ino || before.dev() as u64 != cur_dev {
             return Err(Error::Conflict);
         }
     }
-    if before.len() != after.len()
-        || before.modified()? != after.modified()?
-        || current.file_type().is_symlink()
-    {
+    if before.len() != after.len() || before.modified()? != after.modified()? || cur_symlink {
         return Err(Error::Conflict);
     }
     Ok(bytes)
@@ -403,5 +498,54 @@ pub(crate) fn resolve(s: &mut Snapshot) {
                 ));
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod race_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("mk-race-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("vault/shared")).unwrap();
+        fs::create_dir_all(root.join("outside")).unwrap();
+        fs::write(root.join("vault/shared/note.md"), "inside").unwrap();
+        fs::write(root.join("outside/note.md"), "OUTSIDE-SECRET").unwrap();
+        root
+    }
+    fn swap_parent(root: &Path) {
+        fs::rename(root.join("vault/shared"), root.join("vault/shared.orig")).unwrap();
+        symlink(root.join("outside"), root.join("vault/shared")).unwrap();
+    }
+
+    #[test]
+    fn read_does_not_escape_when_parent_is_swapped_after_check() {
+        let root = scratch("read");
+        let r = root.clone();
+        RACE_HOOK.with(|h| *h.borrow_mut() = Some(Box::new(move || swap_parent(&r))));
+        let result = read_safe(&root.join("vault/shared/note.md"), 1024);
+        RACE_HOOK.with(|h| *h.borrow_mut() = None);
+        assert!(
+            !matches!(&result, Ok(b) if b == b"OUTSIDE-SECRET"),
+            "read escaped the vault"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn publish_does_not_create_outside_when_parent_is_swapped_after_check() {
+        let root = scratch("publish");
+        let r = root.clone();
+        RACE_HOOK.with(|h| *h.borrow_mut() = Some(Box::new(move || swap_parent(&r))));
+        let _ = crate::store::publish_new(&root.join("vault/shared/new.md"), b"x");
+        RACE_HOOK.with(|h| *h.borrow_mut() = None);
+        assert!(!root.join("outside/new.md").exists(), "publish escaped");
+        assert_eq!(fs::read_dir(root.join("outside")).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 }

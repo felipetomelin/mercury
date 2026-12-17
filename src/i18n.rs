@@ -576,7 +576,10 @@ messages! {
         "Learn · modelos aguardam autorização"
     ),
     LearnTitleReviewerDown => ("Learn · reviewer unavailable", "Learn · revisor indisponível"),
-    LearnTitleActive => ("Learn · automatic changes", "Learn · alterações automáticas"),
+    LearnTitleActive => ("Learn · changes and proposals", "Learn · alterações e propostas"),
+    LearnHintProposal => ("Proposal · local review: mercury learn review ID  Esc back", "Proposta · revisão local: mercury learn review ID  Esc voltar"),
+    LearnCompactProposal => ("mercury learn review ID · Esc back", "mercury learn review ID · Esc voltar"),
+    LearnPendingProposal => ("Not applied · human diff approval pending (ADR 0008)", "Não aplicada · aprovação humana do diff pendente (ADR 0008)"),
     LearnUnavailable => (
         "Learn unavailable · check/restart the server",
         "Learn indisponível · verifique/reinicie servidor"

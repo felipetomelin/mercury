@@ -414,7 +414,7 @@ fn learn_tab_inspects_and_undoes_real_ledger_item_over_client_pty() {
     let policy = Policy::new(vec![TargetPolicy {
         id: "instructions".into(),
         path: target.clone(),
-        kind: TargetKind::Instructions,
+        kind: TargetKind::Memory,
         max_bytes: 1024,
     }])
     .unwrap();

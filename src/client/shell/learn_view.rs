@@ -101,7 +101,13 @@ pub(super) fn render_learn_view(
     if area.height < 3 {
         return;
     }
+    let pending_proposal = state.page == LearnPage::Detail
+        && state
+            .changes
+            .get(state.selected)
+            .is_some_and(|change| change.status == "proposed");
     let hint = match state.page {
+        LearnPage::Detail if pending_proposal => Msg::LearnHintProposal,
         LearnPage::List => Msg::LearnHintList,
         LearnPage::Detail => Msg::LearnHintDetail,
         LearnPage::Triggers => Msg::LearnHintTriggers,
@@ -109,6 +115,7 @@ pub(super) fn render_learn_view(
     }
     .text(lang);
     let compact_hint = match state.page {
+        LearnPage::Detail if pending_proposal => Msg::LearnCompactProposal,
         LearnPage::List => Msg::LearnCompactList,
         LearnPage::Detail => Msg::LearnCompactDetail,
         LearnPage::Triggers => Msg::LearnCompactTriggers,
@@ -369,6 +376,9 @@ fn render_detail(
         Msg::LearnDetailState.fmt(lang, &[&change.status]),
         Msg::LearnDetailCreated.fmt(lang, &[&change.created_at_ms]),
     ];
+    if change.status == "proposed" {
+        lines.push(Msg::LearnPendingProposal.text(lang).to_owned());
+    }
     if state.confirm_undo_id.as_deref() == Some(change.id.as_str()) {
         lines.push(Msg::LearnConfirmUndo.text(lang).to_owned());
     }

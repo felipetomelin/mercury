@@ -107,8 +107,15 @@ fn weekly_duplicate_cleanup_applies_only_exact_safe_pairs_and_undoes() {
     assert_eq!(fs::read(&memory_primary.path).unwrap(), b"same memory\n");
     assert_eq!(fs::read(&other_project.path).unwrap(), b"same memory\n");
     assert_eq!(fs::read(&distinct.path).unwrap(), b"different\n");
+    assert_eq!(fs::read(&skill_copy.path).unwrap(), skill_bytes);
     for id in ids.iter().rev() {
-        changes.undo(id).unwrap();
+        let record = changes.storage().get(id).unwrap().unwrap();
+        if record.status == mercury_learn::storage::ChangeStatus::Proposed {
+            assert_eq!(record.target_id, "skill_copy");
+            assert!(matches!(changes.undo(id), Err(ChangeError::InvalidState)));
+        } else {
+            changes.undo(id).unwrap();
+        }
     }
     assert_eq!(fs::read(&skill_copy.path).unwrap(), skill_bytes);
     assert_eq!(fs::read(&memory_copy.path).unwrap(), b"same memory\n");
@@ -172,7 +179,7 @@ fn same_directory_memory_merge_is_reversible_for_both_files() {
 }
 
 #[test]
-fn duplicate_skill_archives_only_duplicate_and_rejects_distinct_skill_merge() {
+fn duplicate_skill_proposes_archive_without_writing_and_rejects_distinct_skill_merge() {
     let fixture = Fixture::new();
     let shared = b"---\nname: shared\ndescription: same\n---\nUse same instructions.\n";
     let first = fixture.target("first", "skills/first/SKILL.md", TargetKind::Skill, shared);
@@ -196,7 +203,14 @@ fn duplicate_skill_archives_only_duplicate_and_rejects_distinct_skill_merge() {
         )
         .unwrap();
     assert_eq!(fs::read(&first.path).unwrap(), shared);
-    changes.undo(&applied.id).unwrap();
+    assert_eq!(
+        applied.status,
+        mercury_learn::storage::ChangeStatus::Proposed
+    );
+    assert!(matches!(
+        changes.undo(&applied.id),
+        Err(ChangeError::InvalidState)
+    ));
     assert_eq!(fs::read(&second.path).unwrap(), shared);
 
     fs::write(&second.path, b"different skill").unwrap();
