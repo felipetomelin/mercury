@@ -2007,6 +2007,26 @@ impl App {
         encode_success(id, ResponseResult::Ok {})
     }
 
+    /// Pane input over the API must not answer a permission prompt that is
+    /// waiting for the human, same rule as `agent.prompt`.
+    fn reject_blocked_pane_input(
+        &self,
+        id: &str,
+        ws_idx: usize,
+        pane_id: PaneId,
+        public_pane_id: &str,
+    ) -> Option<String> {
+        let terminal_id = self.state.workspaces.get(ws_idx)?.terminal_id(pane_id)?;
+        let terminal = self.state.terminals.get(terminal_id)?;
+        (terminal.state == crate::detect::AgentState::Blocked).then(|| {
+            encode_error(
+                id.to_string(),
+                "agent_blocked",
+                format!("agent {public_pane_id} is blocked and requires interactive input"),
+            )
+        })
+    }
+
     pub(super) fn handle_pane_send_text(
         &mut self,
         id: String,
@@ -2015,6 +2035,11 @@ impl App {
         let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
+        if let Some(response) =
+            self.reject_blocked_pane_input(&id, ws_idx, pane_id, &params.pane_id)
+        {
+            return response;
+        }
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
@@ -2033,6 +2058,11 @@ impl App {
         let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
+        if let Some(response) =
+            self.reject_blocked_pane_input(&id, ws_idx, pane_id, &params.pane_id)
+        {
+            return response;
+        }
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
@@ -2131,6 +2161,11 @@ impl App {
         let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
+        if let Some(response) =
+            self.reject_blocked_pane_input(&id, ws_idx, pane_id, &params.pane_id)
+        {
+            return response;
+        }
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return pane_not_found(id, &params.pane_id);
         };
@@ -3003,6 +3038,47 @@ mod tests {
         assert_eq!(success.result, ResponseResult::Ok {});
         assert_eq!(rx.try_recv().unwrap(), bytes::Bytes::from_static(b"?"));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn api_pane_send_methods_reject_blocked_agent_without_writing() {
+        for method in ["text", "keys", "input"] {
+            let (mut app, pane_id, mut rx) = app_with_send_key_runtime(4);
+            let internal = app.state.workspaces[0].tabs[0].root_pane;
+            let terminal_id = app.state.workspaces[0].tabs[0].panes[&internal]
+                .attached_terminal_id
+                .clone();
+            app.state
+                .terminals
+                .get_mut(&terminal_id)
+                .unwrap()
+                .set_detected_state(
+                    Some(crate::detect::Agent::GithubCopilot),
+                    crate::detect::AgentState::Blocked,
+                );
+            let m = match method {
+                "text" => crate::api::schema::Method::PaneSendText(PaneSendTextParams {
+                    pane_id: pane_id.clone(),
+                    text: "1".into(),
+                }),
+                "keys" => crate::api::schema::Method::PaneSendKeys(PaneSendKeysParams {
+                    pane_id: pane_id.clone(),
+                    keys: vec!["1".into(), "Enter".into()],
+                }),
+                _ => crate::api::schema::Method::PaneSendInput(PaneSendInputParams {
+                    pane_id: pane_id.clone(),
+                    text: "1".into(),
+                    keys: vec!["Enter".into()],
+                }),
+            };
+            let response = app.handle_api_request(crate::api::schema::Request {
+                id: "req".into(),
+                method: m,
+            });
+            let error: crate::api::schema::ErrorResponse = serde_json::from_str(&response).unwrap();
+            assert_eq!(error.error.code, "agent_blocked", "{method}");
+            assert!(rx.try_recv().is_err(), "{method} wrote bytes");
+        }
     }
 
     #[tokio::test]
