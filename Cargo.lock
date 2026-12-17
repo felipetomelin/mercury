@@ -1392,6 +1392,7 @@ dependencies = [
 name = "mercury-cron"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "rusqlite",
  "schemars",
  "serde",
