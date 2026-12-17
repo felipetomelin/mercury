@@ -169,6 +169,9 @@ fn parse_plugin_install_args(args: &[String]) -> Result<PluginInstallArgs, Strin
         match args[index].as_str() {
             "--ref" => {
                 let value = args.get(index + 1).ok_or("missing value for --ref")?;
+                if value.starts_with('-') {
+                    return Err("--ref must not start with '-'".into());
+                }
                 requested_ref = Some(value.clone());
                 index += 2;
             }
@@ -867,6 +870,12 @@ fn git_checkout(
     requested_ref: Option<&str>,
     checkout: &Path,
 ) -> std::io::Result<()> {
+    if requested_ref.is_some_and(|reference| reference.starts_with('-')) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "--ref must not start with '-'",
+        ));
+    }
     std::fs::create_dir_all(checkout)?;
     run_git(Some(checkout), ["init"])?;
     run_git(
@@ -877,11 +886,14 @@ fn git_checkout(
         Some(reference) => {
             run_git(
                 Some(checkout),
-                ["fetch", "--depth", "1", "origin", reference],
+                ["fetch", "--depth", "1", "--", "origin", reference],
             )?;
         }
         None => {
-            run_git(Some(checkout), ["fetch", "--depth", "1", "origin", "HEAD"])?;
+            run_git(
+                Some(checkout),
+                ["fetch", "--depth", "1", "--", "origin", "HEAD"],
+            )?;
         }
     }
     run_git(Some(checkout), ["checkout", "--detach", "FETCH_HEAD"])?;
@@ -1790,6 +1802,12 @@ mod tests {
     }
 
     #[test]
+    fn plugin_install_rejects_option_shaped_ref() {
+        let args = ["owner/repo", "--ref", "--upload-pack=evil"].map(String::from);
+        assert!(parse_plugin_install_args(&args).is_err());
+    }
+
+    #[test]
     fn plugin_install_args_accept_options_around_source() {
         for (args, expected_ref, expected_yes) in [
             (vec!["owner/repo"], None, false),
@@ -1818,8 +1836,6 @@ mod tests {
                 Some("main"),
                 true,
             ),
-            // Preserve ref-value consumption: a value named --yes is not consent.
-            (vec!["owner/repo", "--ref", "--yes"], Some("--yes"), false),
         ] {
             let args = args.into_iter().map(String::from).collect::<Vec<_>>();
             let parsed = parse_plugin_install_args(&args).unwrap();
