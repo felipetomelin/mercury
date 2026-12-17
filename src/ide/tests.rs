@@ -118,8 +118,8 @@ fn queue_methods_require_auth_csrf_and_keep_the_ordinary_body_budget() {
     ] {
         let body = json!({"id":"q", "method":method,"params":{"queue_id":"queue-1"}}).to_string();
         assert_eq!(h.rpc(&[("Host", h.host())], &body).0, 401);
-        assert_eq!(h.rpc(&h.cookie_headers(), &body).0, 403);
-        let mut headers = h.cookie_headers();
+        assert_eq!(h.rpc(&h.cookie_headers(), &body).0, 401);
+        let mut headers = h.good_headers();
         headers.push(("X-Mercury-IDE", "1".into()));
         assert_eq!(h.rpc(&headers, &body).0, 200, "{method}");
         let huge = json!({"id":"q", "method":method,"params":{"text":"x".repeat(MAX_BODY_BYTES)}})
@@ -279,7 +279,7 @@ fn attachment_upload_has_a_specific_large_body_limit() {
     }})
     .to_string();
     assert!(body.len() > MAX_BODY_BYTES);
-    let mut headers = h.cookie_headers();
+    let mut headers = h.good_headers();
     headers.push(("X-Mercury-IDE", "1".into()));
     assert_eq!(h.rpc(&headers, &body).0, 200);
     assert_eq!(h.backend.calls.lock().unwrap().len(), 1);
@@ -365,103 +365,53 @@ fn responses_have_no_cors_and_forbid_caching() {
 }
 
 #[test]
-fn pages_and_api_without_token_are_401() {
+fn public_shell_does_not_authenticate_sensitive_routes() {
+    let h = Harness::new();
+    let headers = vec![("Host", h.host())];
+    for path in ["/", "/app.js", "/lib.js", "/style.css", "/favicon.ico"] {
+        let (status, head, body) = h.request("GET", path, &headers, "");
+        assert_eq!(status, if path == "/favicon.ico" { 204 } else { 200 });
+        assert!(!head.contains("set-cookie"));
+        assert!(!body.contains(h.server.token()));
+    }
+    for headers in [headers, h.cookie_headers()] {
+        for path in ["/api/attention", "/api/events"] {
+            assert_eq!(h.request("GET", path, &headers, "").0, 401);
+        }
+        assert_eq!(h.rpc(&headers, SNAPSHOT).0, 401);
+    }
+    assert!(h.backend.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn query_token_never_authenticates_or_sets_cookie() {
     let h = Harness::new();
     let headers = vec![("Host", h.host())];
     for path in [
-        "/",
-        "/app.js",
-        "/style.css",
-        "/lib.js",
-        "/favicon.ico",
-        "/api/attention",
-        "/api/events",
+        format!("/?t={}", h.server.token()),
+        format!("/api/attention?t={}", h.server.token()),
     ] {
-        let (status, _, body) = h.request("GET", path, &headers, "");
-        assert_eq!(status, 401, "{path}");
-        assert!(!body.contains("<html"), "{path}");
+        let (status, head, body) = h.request("GET", &path, &headers, "");
+        assert_eq!(status, if path.starts_with("/?") { 200 } else { 401 });
+        assert!(!head.contains("set-cookie") || head.contains("max-age=0"));
+        assert!(!body.contains(h.server.token()));
     }
-    assert_eq!(h.rpc(&headers, SNAPSHOT).0, 401);
-    let bad = vec![("Host", "evil.example".to_string())];
-    assert_eq!(h.request("GET", "/", &bad, "").0, 403);
 }
 
 #[test]
-fn wrong_entry_token_is_401_and_sets_no_cookie() {
+fn cookie_and_csrf_header_never_authenticate_rpc() {
     let h = Harness::new();
-    let headers = vec![("Host", h.host())];
-    let (status, head, _) = h.request("GET", "/?t=nope", &headers, "");
-    assert_eq!(status, 401);
-    assert!(!head.contains("set-cookie"));
-    let longer = format!("/?t={}x", h.server.token());
-    assert_eq!(h.request("GET", &longer, &headers, "").0, 401);
-}
-
-#[test]
-fn right_entry_token_redirects_with_httponly_strict_cookie_and_no_token_in_location() {
-    let h = Harness::new();
-    let headers = vec![("Host", h.host())];
-    let path = format!("/?t={}", h.server.token());
-    let (status, head, body) = h.request("GET", &path, &headers, "");
-    assert_eq!(status, 302);
-    let line = |name: &str| {
-        head.lines()
-            .find(|l| l.starts_with(name))
-            .unwrap()
-            .to_string()
-    };
-    assert_eq!(line("location:"), "location: /");
-    let cookie = line("set-cookie:");
-    assert!(cookie.contains("httponly"), "{cookie}");
-    assert!(cookie.contains("samesite=strict"), "{cookie}");
-    assert!(cookie.contains("path=/"), "{cookie}");
-    assert!(
-        !cookie.contains("max-age") && !cookie.contains("expires"),
-        "{cookie}"
-    );
-    assert!(cookie.contains(&format!("mercury_ide={}", h.server.token().to_lowercase())));
-    assert!(!head.contains("location: /?") && !body.contains(h.server.token()));
-}
-
-#[test]
-fn cookie_serves_pages_and_get_api() {
-    let h = Harness::new();
-    let headers = h.cookie_headers();
-    let (status, head, body) = h.request("GET", "/", &headers, "");
-    assert_eq!(status, 200);
-    assert!(head.contains("text/html"));
-    assert!(body.contains("app.js"));
-    let (status, head, body) = h.request("GET", "/app.js", &headers, "");
-    assert_eq!(status, 200);
-    assert!(head.contains("javascript"));
-    assert!(body.contains("session.snapshot") || body.contains("api("));
-    assert_eq!(h.request("GET", "/style.css", &headers, "").0, 200);
-    assert_eq!(h.request("GET", "/api/events", &headers, "").0, 200);
-    let wrong = vec![
-        ("Host", h.host()),
-        ("Cookie", "mercury_ide=nope".to_string()),
-    ];
-    assert_eq!(h.request("GET", "/", &wrong, "").0, 401);
-}
-
-#[test]
-fn cookie_alone_cannot_post_rpc_but_with_custom_header_or_bearer_can() {
-    let h = Harness::new();
-    let mut headers = h.cookie_headers();
-    headers.push(("Origin", h.origin()));
-    let (status, _, _) = h.rpc(&headers, SNAPSHOT);
-    assert_eq!(status, 403);
+    for csrf in [None, Some("0"), Some("1")] {
+        let mut headers = h.cookie_headers();
+        if let Some(value) = csrf {
+            headers.push(("X-Mercury-IDE", value.to_string()));
+        }
+        assert_eq!(h.rpc(&headers, SNAPSHOT).0, 401);
+    }
     assert!(h.backend.calls.lock().unwrap().is_empty());
-
-    headers.push(("X-Mercury-IDE", "0".to_string()));
-    assert_eq!(h.rpc(&headers, SNAPSHOT).0, 403);
-    headers.pop();
-    headers.push(("X-Mercury-IDE", "1".to_string()));
+    let mut headers = h.good_headers();
+    headers.push(("Cookie", "mercury_ide=nope".to_string()));
     assert_eq!(h.rpc(&headers, SNAPSHOT).0, 200);
-
-    let mut bearer = h.good_headers();
-    bearer.push(("Cookie", "mercury_ide=nope".to_string()));
-    assert_eq!(h.rpc(&bearer, SNAPSHOT).0, 200);
 }
 
 #[test]
@@ -477,12 +427,9 @@ fn cookie_with_wrong_origin_or_host_is_403() {
 }
 
 #[test]
-fn printed_url_carries_token_in_query_not_fragment() {
+fn printed_url_carries_token_only_in_fragment() {
     let h = Harness::new();
-    assert_eq!(
-        h.server.url(),
-        format!("http://{}/?t={}", h.addr(), h.server.token())
-    );
+    assert!(h.server.url() == format!("http://{}/#t={}", h.addr(), h.server.token()));
 }
 
 #[test]
@@ -521,7 +468,7 @@ fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
     assert_eq!(html.matches("<script").count(), 1);
     // Rótulos de estado: forma + palavra.
     let js = &assets[3];
-    assert!(assets[1].contains("credentials: 'same-origin'"));
+    assert!(assets[1].contains("credentials: 'omit'"));
     assert!(assets[1].contains("X-Mercury-IDE"));
     assert!(assets[1].contains("attachment.stage"));
     assert!(assets[1].contains("agent.prompt"));

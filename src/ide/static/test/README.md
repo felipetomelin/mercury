@@ -5,7 +5,7 @@ Sem build de frontend, pacotes npm ou dependências de teste externas.
 ## Funções puras e sintaxe ESM
 
 ```sh
-node --test src/ide/static/test/lib.test.mjs
+node --test src/ide/static/test/*.test.mjs
 ```
 
 Cobre caminhos relativos/absolutos, prefixo/aspas/escapes Unix, caracteres de
@@ -36,9 +36,16 @@ O clipboard textual é restaurado após a verificação de cópia.
 
 Hooks de pi são explicitamente sintéticos, sem executar provedor. Exercita:
 
-- Páginas e estáticos sem autenticação retornam 401; `/?t=` válido retorna 302
-  para `/`, com cookie HttpOnly/SameSite=Strict. Token inválido é recusado.
-- Cookie com POST sem `X-Mercury-IDE: 1` é recusado. A UI não lê token de fragmento.
+- Shell HTML/JS/CSS público, sem dados de sessão ou Set-Cookie. APIs sem Bearer,
+  com cookie (mesmo com `X-Mercury-IDE: 1`) ou token em query recebem 401.
+- Entrada `/#t=TOKEN` capturada em sessionStorage por origem/aba e removida da
+  barra antes da API. RPC, attention e SSE via fetch levam Authorization explícito,
+  `credentials: omit`; não há token em localStorage, cookie ou query.
+- Reload mantém acesso; aba independente precisa novamente do link/token.
+  Login recusa token errado e permite corrigir sem navegação/query. Uma porta
+  loopback diferente não lê o storage nem recebe Cookie/Authorization.
+- Testes Node executam o bootstrap/API reais em VM e cobrem storage bloqueado
+  (token só em memória: nesse caso reload exige novamente o link).
 - Upload de PNG pelo navegador e pelo HTTP real; bytes gravados são conferidos.
   O HTTP aceita base64 de 16 MiB de bytes mais envelope (máximo 24 MiB somente
   para attachment.stage); outros métodos continuam limitados a 256 KiB.

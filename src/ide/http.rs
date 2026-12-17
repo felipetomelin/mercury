@@ -22,21 +22,6 @@ impl Request {
     pub fn path(&self) -> &str {
         self.target.split('?').next().unwrap_or("")
     }
-
-    /// Valor cru de um parâmetro da query (sem decodificação: o token é base64 URL-safe).
-    pub fn query_param(&self, name: &str) -> Option<&str> {
-        let (_, query) = self.target.split_once('?')?;
-        query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
-    }
-
-    /// Valor de um cookie pelo nome.
-    pub fn cookie(&self, name: &str) -> Option<&str> {
-        self.header("cookie")?
-            .split(';')
-            .find_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
-    }
 }
 
 pub struct Head {
@@ -49,7 +34,6 @@ pub struct Response {
     status: u16,
     content_type: &'static str,
     body: Vec<u8>,
-    extra_headers: Vec<String>,
 }
 
 impl Response {
@@ -58,7 +42,6 @@ impl Response {
             status,
             content_type: "text/plain; charset=utf-8",
             body: message.as_bytes().to_vec(),
-            extra_headers: Vec::new(),
         }
     }
 
@@ -67,7 +50,6 @@ impl Response {
             status: 200,
             content_type: "text/html; charset=utf-8",
             body: body.as_bytes().to_vec(),
-            extra_headers: Vec::new(),
         }
     }
 
@@ -76,7 +58,6 @@ impl Response {
             status: 200,
             content_type: "text/javascript; charset=utf-8",
             body: body.as_bytes().to_vec(),
-            extra_headers: Vec::new(),
         }
     }
 
@@ -85,7 +66,6 @@ impl Response {
             status: 200,
             content_type: "text/css; charset=utf-8",
             body: body.as_bytes().to_vec(),
-            extra_headers: Vec::new(),
         }
     }
 
@@ -94,7 +74,6 @@ impl Response {
             status,
             content_type: "application/json",
             body: value.to_string().into_bytes(),
-            extra_headers: Vec::new(),
         }
     }
 
@@ -104,20 +83,6 @@ impl Response {
             status: 0,
             content_type: "",
             body: Vec::new(),
-            extra_headers: Vec::new(),
-        }
-    }
-
-    /// 302 para `location` definindo um cookie de sessão HttpOnly e SameSite=Strict.
-    pub fn redirect_with_session_cookie(location: &str, name: &str, value: &str) -> Self {
-        Self {
-            status: 302,
-            content_type: "text/plain; charset=utf-8",
-            body: Vec::new(),
-            extra_headers: vec![
-                format!("Location: {location}"),
-                format!("Set-Cookie: {name}={value}; Path=/; HttpOnly; SameSite=Strict"),
-            ],
         }
     }
 }
@@ -126,7 +91,6 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         400 => "Bad Request",
-        302 => "Found",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
@@ -159,10 +123,6 @@ pub fn write_response(stream: &mut impl Write, response: &Response) -> io::Resul
         response.content_type,
         response.body.len(),
     );
-    for header in &response.extra_headers {
-        out.push_str(header);
-        out.push_str("\r\n");
-    }
     out.push_str("\r\n");
     let mut out = out.into_bytes();
     out.extend_from_slice(&response.body);
