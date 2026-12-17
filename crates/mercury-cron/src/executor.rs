@@ -2,7 +2,6 @@
 //! timeout/output limits, and owns the pane API; this module never spawns a
 //! shell or places a headless prompt in argv.
 
-use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
@@ -16,6 +15,35 @@ use crate::{Job, JobTarget};
 const MAX_PROMPT_FILE: u64 = 128 * 1024;
 const MAX_PROMPT_TOTAL: usize = 512 * 1024;
 const MAX_OUTPUT_STREAM: usize = 256 * 1024;
+
+/// Opens a prompt file without following a final symlink or blocking on a
+/// FIFO/device, requires a regular file (checked on the open descriptor) and
+/// bounds the read.
+fn read_prompt_file(path: &Path) -> Result<String, String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|_| "cannot open prompt file")?;
+    let meta = file.metadata().map_err(|_| "cannot open prompt file")?;
+    if !meta.is_file() {
+        return Err("prompt file must be a regular file".into());
+    }
+    if meta.len() > MAX_PROMPT_FILE {
+        return Err("prompt files exceed size limit".into());
+    }
+    let mut content = String::new();
+    file.take(MAX_PROMPT_FILE + 1)
+        .read_to_string(&mut content)
+        .map_err(|_| "cannot read UTF-8 prompt file")?;
+    if content.len() as u64 > MAX_PROMPT_FILE {
+        return Err("prompt files exceed size limit".into());
+    }
+    Ok(content)
+}
 
 /// Checks the repository precondition of `codex exec` without bypassing its
 /// safety check. Git handles ordinary repositories and linked worktrees.
@@ -384,15 +412,8 @@ pub fn plan(job: &Job) -> Result<ExecutionPlan, String> {
                 input.push_str(&skills.join(", "));
             }
             for path in prompt_files {
-                let mut content = String::new();
-                File::open(path)
-                    .map_err(|_| "cannot open prompt file")?
-                    .take(MAX_PROMPT_FILE + 1)
-                    .read_to_string(&mut content)
-                    .map_err(|_| "cannot read UTF-8 prompt file")?;
-                if content.len() as u64 > MAX_PROMPT_FILE
-                    || input.len().saturating_add(content.len()) > MAX_PROMPT_TOTAL
-                {
+                let content = read_prompt_file(path)?;
+                if input.len().saturating_add(content.len()) > MAX_PROMPT_TOTAL {
                     return Err("prompt files exceed size limit".into());
                 }
                 input.push_str("\n\n--- prompt file ---\n");
@@ -517,6 +538,56 @@ mod tests {
             .args
             .iter()
             .any(|arg| arg == "--skip-git-repo-check"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn headless_with_file(path: PathBuf) -> Job {
+        job(JobTarget::Headless {
+            provider: "claude".into(),
+            prompt: "p".into(),
+            prompt_files: vec![path],
+            model: None,
+            effort: None,
+            skills: Vec::new(),
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prompt_file_rejects_symlink_fifo_and_oversize_without_blocking() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("mercury-prompt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let real = root.join("real.txt");
+        std::fs::write(&real, "ok body").unwrap();
+        let ExecutionPlan::Command(ok) = plan(&headless_with_file(real.clone())).unwrap() else {
+            panic!("expected command")
+        };
+        assert!(ok.stdin.unwrap().contains("ok body"));
+
+        let link = root.join("link.txt");
+        symlink(&real, &link).unwrap();
+        assert!(plan(&headless_with_file(link)).is_err());
+
+        let fifo = root.join("fifo");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = headless_with_file(fifo);
+        std::thread::spawn(move || {
+            let _ = tx.send(plan(&job));
+        });
+        let result = rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("plan blocked on FIFO");
+        assert!(result.is_err());
+
+        let big = root.join("big.txt");
+        std::fs::write(&big, vec![b'a'; MAX_PROMPT_FILE as usize + 1]).unwrap();
+        assert!(plan(&headless_with_file(big)).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 
