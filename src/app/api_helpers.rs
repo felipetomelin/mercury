@@ -45,11 +45,20 @@ pub(super) fn encode_api_keys(
     Ok(encoded_keys)
 }
 
+/// Drops terminal control characters (ESC, CR, C0, DEL, C1) except `\n` and `\t`, the same set
+/// the server queue rejects. Without this, `ESC[201~` inside a prompt would end the bracketed
+/// paste early and the rest would reach the agent as keystrokes.
+fn strip_prompt_controls(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
 pub(super) fn encode_api_submission_parts(
     runtime: &crate::terminal::TerminalRuntime,
     text: &str,
 ) -> (Vec<u8>, Vec<u8>) {
-    let text = encode_api_text(runtime, text);
+    let text = encode_api_text(runtime, &strip_prompt_controls(text));
     let enter = crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Enter,
         crossterm::event::KeyModifiers::NONE,
@@ -312,5 +321,22 @@ mod metadata_token_tests {
             .map(|index| (format!("key{index}"), Some("value".into())))
             .collect();
         assert!(normalize_metadata_tokens(too_many).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn api_submission_cannot_break_out_of_bracketed_paste() {
+        let (runtime, _rx) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        runtime.test_process_pty_bytes(b"\x1b[?2004h");
+
+        let (text, _enter) =
+            encode_api_submission_parts(&runtime, "fim\x1b[201~\x1b[Z\r/comando\x03\n\tok");
+
+        assert_eq!(text, b"\x1b[200~fim[201~[Z/comando\n\tok\x1b[201~".to_vec());
+        assert_eq!(text.iter().filter(|b| **b == 0x1b).count(), 2);
     }
 }

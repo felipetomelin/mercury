@@ -30,6 +30,10 @@ const KNOWN_TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
     "worktrees",
 ];
 
+#[cfg(test)]
+#[path = "missing_home_tests.rs"]
+mod missing_home_tests;
+
 pub fn app_dir_name() -> &'static str {
     if cfg!(debug_assertions) {
         "mercury-dev"
@@ -72,7 +76,7 @@ fn platform_config_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         return PathBuf::from(home).join(format!(".config/{}", app_dir_name()));
     }
-    std::env::temp_dir().join(app_dir_name())
+    panic!("HOME is not set; set HOME or XDG_CONFIG_HOME to a private configuration directory")
 }
 
 #[cfg(not(windows))]
@@ -80,7 +84,7 @@ fn platform_config_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         PathBuf::from(home).join(format!(".config/{}", app_dir_name()))
     } else {
-        std::env::temp_dir().join(app_dir_name())
+        panic!("HOME is not set; set HOME or XDG_CONFIG_HOME to a private configuration directory")
     }
 }
 
@@ -98,7 +102,7 @@ fn platform_state_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         return PathBuf::from(home).join(format!(".local/state/{}", app_dir_name()));
     }
-    std::env::temp_dir().join(format!("{}-state", app_dir_name()))
+    panic!("HOME is not set; set HOME or XDG_STATE_HOME to a private state directory")
 }
 
 #[cfg(not(windows))]
@@ -106,7 +110,7 @@ fn platform_state_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         PathBuf::from(home).join(format!(".local/state/{}", app_dir_name()))
     } else {
-        std::env::temp_dir().join(format!("{}-state", app_dir_name()))
+        panic!("HOME is not set; set HOME or XDG_STATE_HOME to a private state directory")
     }
 }
 
