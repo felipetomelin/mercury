@@ -1,5 +1,9 @@
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+#[path = "path_security_tests.rs"]
+mod path_security_tests;
+
 use tracing::warn;
 
 use super::{model::LoadedConfig, Config, CONFIG_PATH_ENV_VAR};
@@ -34,16 +38,22 @@ pub fn app_dir_name() -> &'static str {
     }
 }
 
+fn xdg_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
 pub fn config_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("XDG_CONFIG_HOME") {
-        return PathBuf::from(dir).join(app_dir_name());
+    if let Some(dir) = xdg_dir("XDG_CONFIG_HOME") {
+        return dir.join(app_dir_name());
     }
     platform_config_dir()
 }
 
 pub fn state_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("XDG_STATE_HOME") {
-        return PathBuf::from(dir).join(app_dir_name());
+    if let Some(dir) = xdg_dir("XDG_STATE_HOME") {
+        return dir.join(app_dir_name());
     }
     platform_state_dir()
 }

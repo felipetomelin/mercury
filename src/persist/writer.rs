@@ -145,7 +145,7 @@ fn preserve_existing_in(path: &Path, directory_name: &str, keep: usize) -> io::R
         return Err(io::Error::other("session path is not a regular file"));
     }
     let directory = path.with_file_name(directory_name);
-    std::fs::create_dir_all(&directory)?;
+    crate::private_storage::create_directory(&directory)?;
     let older = recovery_files(&directory)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -603,14 +603,18 @@ mod tests {
     }
 
     #[test]
-    fn repeated_failed_saves_do_not_replace_a_completed_recovery_copy() {
+    fn fixed_legacy_temporary_does_not_block_saves_or_replace_a_completed_recovery_copy() {
         let mut writer = writer(true);
         std::fs::write(&writer.path, b"original").unwrap();
         let temporary = writer.path.with_extension("json.tmp");
         std::fs::create_dir(&temporary).unwrap();
         writer.save(&snapshot(), None);
         writer.save(&snapshot(), None);
-        assert_eq!(std::fs::read(&writer.path).unwrap(), b"original");
+        assert!(
+            serde_json::from_slice::<SessionSnapshot>(&std::fs::read(&writer.path).unwrap())
+                .is_ok()
+        );
+        assert!(temporary.is_dir());
         std::fs::remove_dir(&temporary).unwrap();
         writer.save(&snapshot(), None);
         assert_eq!(backups(&writer), vec![b"original".to_vec()]);

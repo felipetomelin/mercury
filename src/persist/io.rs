@@ -1,5 +1,10 @@
 use std::path::{Path, PathBuf};
 
+#[cfg(all(test, unix))]
+mod storage_security_tests {
+    include!("storage_security_tests.rs");
+}
+
 use tracing::warn;
 
 use super::snapshot::{
@@ -47,17 +52,8 @@ pub(super) fn save_to_path(path: &Path, snapshot: &SessionSnapshot) -> std::io::
 
 fn save_json_to_path<T: serde::Serialize>(path: &Path, snapshot: &T) -> std::io::Result<()> {
     let target = resolve_write_target(path)?;
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let json = serde_json::to_string_pretty(snapshot)?;
-    let tmp_path = target.with_extension("json.tmp");
-    std::fs::write(&tmp_path, &json)?;
-    if let Err(err) = std::fs::rename(&tmp_path, &target) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-    Ok(())
+    let json = serde_json::to_vec_pretty(snapshot)?;
+    crate::private_storage::write(&target, &json)
 }
 
 pub(super) fn save_history_to_path(
