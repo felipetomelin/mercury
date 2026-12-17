@@ -9,7 +9,7 @@ use std::process::{Command as StdCommand, Stdio};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::time::{timeout, Duration};
+use tokio::time::Duration;
 
 use crate::{Job, JobTarget};
 
