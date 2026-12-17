@@ -22,7 +22,7 @@ fn projection<'a>(revision: u64, panes: &'a [VoicePaneIdentity<'a>]) -> VoiceTar
 }
 
 fn shell() -> ClientShellState {
-    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let mut state = ClientShellState::new(pt_config());
     let mut snap = snapshot();
     let mut other = snap.panes[0].clone();
     other.pane_id = "pane_2".into();

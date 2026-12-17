@@ -4,6 +4,7 @@ use crate::api::schema::{
     AttentionMarkSeenParams, EmptyParams, Method, Request, ResponseResult, SuccessResponse,
 };
 use crate::attention::{self, AttentionEntry, SeenCompletions};
+use crate::i18n::Language;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Args {
@@ -44,7 +45,10 @@ pub(super) fn run_attention_command(args: &[String]) -> std::io::Result<i32> {
     if args.json {
         println!("{}", serde_json::to_string(&entries.entries)?);
     } else {
-        print!("{}", format_text(&entries.entries));
+        print!(
+            "{}",
+            format_text(&entries.entries, crate::i18n::configured_language())
+        );
     }
     if args.mark_seen {
         if entries.server_seen {
@@ -137,7 +141,7 @@ fn fetch_entries(send: &dyn Fn(&Request) -> std::io::Result<Value>) -> std::io::
     }))
 }
 
-fn format_text(entries: &[AttentionEntry]) -> String {
+fn format_text(entries: &[AttentionEntry], lang: Language) -> String {
     entries
         .iter()
         .map(|entry| {
@@ -146,7 +150,12 @@ fn format_text(entries: &[AttentionEntry]) -> String {
                 .as_deref()
                 .or(entry.agent.as_deref())
                 .unwrap_or("-");
-            format!("{}\t{}\t{}\n", entry.attention.label(), entry.pane_id, who)
+            format!(
+                "{}\t{}\t{}\n",
+                entry.attention.label(lang),
+                entry.pane_id,
+                who
+            )
         })
         .collect()
 }
@@ -172,7 +181,42 @@ mod tests {
             agent: Some("claude".into()),
             completion_seq: None,
         };
-        assert_eq!(format_text(&[entry]), "precisa de você\tp1\tclaude\n");
+        assert_eq!(
+            format_text(std::slice::from_ref(&entry), Language::En),
+            "needs you\tp1\tclaude\n"
+        );
+        assert_eq!(
+            format_text(&[entry], Language::PtBr),
+            "precisa de você\tp1\tclaude\n"
+        );
+    }
+
+    #[test]
+    fn json_keeps_stable_english_keys_in_every_language() {
+        let entry: AttentionEntry = serde_json::from_value(entry_json()).unwrap();
+        let value = serde_json::to_value([entry]).unwrap();
+        assert_eq!(value[0]["attention"], "finished_unseen");
+        assert!(value[0].get("pane_id").is_some());
+    }
+
+    #[test]
+    fn text_labels_follow_the_language_for_every_state() {
+        for (attention, en, pt) in [
+            (Attention::NeedsYou, "needs you", "precisa de você"),
+            (
+                Attention::FinishedUnseen,
+                "finished, not yet seen",
+                "terminou e ainda não foi visto",
+            ),
+            (
+                Attention::Working,
+                "working on its own",
+                "trabalhando sozinho",
+            ),
+        ] {
+            assert_eq!(attention.label(Language::En), en);
+            assert_eq!(attention.label(Language::PtBr), pt);
+        }
     }
 
     fn entry_json() -> Value {

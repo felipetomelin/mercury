@@ -723,11 +723,13 @@ impl ClientShellState {
                     target: Some(target),
                 }) = result
                 else {
-                    self.set_endpoint_error("History · sessão ou projeto original indisponível");
+                    self.set_endpoint_error(
+                        Msg::HistoryResolveUnavailable.text(self.config.language),
+                    );
                     return (true, Vec::new());
                 };
                 if target.provider != provider || target.session_id != session_id {
-                    self.set_endpoint_error("History · sessão mudou durante a consulta");
+                    self.set_endpoint_error(Msg::HistorySessionChanged.text(self.config.language));
                     return (true, Vec::new());
                 }
                 let mut outcome = ClientShellInput::default();
@@ -762,13 +764,13 @@ impl ClientShellState {
                 };
                 let Some(session_ref) = crate::agent_resume::AgentSessionRef::id(&session_id)
                 else {
-                    self.set_endpoint_error("History · sessão inválida após criar pane");
+                    self.set_endpoint_error(Msg::HistoryInvalidSession.text(self.config.language));
                     return (true, Vec::new());
                 };
                 let source = format!("mercury:{provider}");
                 let Some(plan) = crate::agent_resume::plan(&source, &provider, &session_ref) else {
                     self.set_endpoint_error(
-                        "History · resume nativo indisponível; pane preservado",
+                        Msg::HistoryResumeUnavailable.text(self.config.language),
                     );
                     return (true, Vec::new());
                 };
@@ -809,9 +811,7 @@ impl ClientShellState {
                     return (true, Vec::new());
                 }
                 self.history_resume_retry = None;
-                self.set_endpoint_error(
-                    "History · agente não iniciou; pane preservado para inspeção",
-                );
+                self.set_endpoint_error(Msg::HistoryAgentNotStarted.text(self.config.language));
                 return (true, Vec::new());
             }
             PendingEndpointKind::CronList => {
@@ -821,12 +821,16 @@ impl ClientShellState {
                         self.crons_view.error = None;
                         if let Some(confirmed_id) = self.crons_view.confirmed_job_id.clone() {
                             if jobs.iter().any(|job| job.id == confirmed_id) {
-                                self.crons_view.notice =
-                                    Some("Crons · salvo e confirmado na listagem".into());
+                                self.crons_view.notice = Some(
+                                    Msg::CronsSavedConfirmed.text(self.config.language).into(),
+                                );
                                 self.crons_view.confirmed_job_id = None;
                             } else {
                                 self.crons_view.notice = None;
-                                self.crons_view.error = Some(format!("Crons · servidor confirmou {confirmed_id}, mas a listagem não o retornou; verifique a instância ativa"));
+                                self.crons_view.error = Some(
+                                    Msg::CronsConfirmedMissing
+                                        .fmt(self.config.language, &[&confirmed_id]),
+                                );
                             }
                         }
                         let selected_id = self
@@ -846,7 +850,9 @@ impl ClientShellState {
                         (true, Vec::new())
                     }
                     Err(error) => {
-                        self.crons_view.error = Some(format!("Crons · {}", error.message));
+                        self.crons_view.error = Some(
+                            Msg::CronsGenericError.fmt(self.config.language, &[&error.message]),
+                        );
                         (true, Vec::new())
                     }
                     _ => (true, Vec::new()),
@@ -876,8 +882,9 @@ impl ClientShellState {
                                 .get(self.crons_view.selected_job)
                                 .is_some_and(|job| job.id == job_id) =>
                     {
-                        self.crons_view.error =
-                            Some(format!("Crons · histórico: {}", error.message));
+                        self.crons_view.error = Some(
+                            Msg::CronsHistoryError.fmt(self.config.language, &[&error.message]),
+                        );
                         (true, Vec::new())
                     }
                     _ => (true, Vec::new()),
@@ -908,7 +915,9 @@ impl ClientShellState {
                                 .get(self.crons_view.selected_job)
                                 .is_some_and(|job| job.id == job_id) =>
                     {
-                        self.crons_view.error = Some(format!("Crons · detalhe: {}", error.message));
+                        self.crons_view.error = Some(
+                            Msg::CronsDetailError.fmt(self.config.language, &[&error.message]),
+                        );
                         (true, Vec::new())
                     }
                     _ => (true, Vec::new()),
@@ -980,14 +989,16 @@ impl ClientShellState {
                     self.crons_view.deleting = None;
                     self.crons_view.page = CronsPage::Jobs;
                     self.crons_view.notice =
-                        Some("Agendamento excluído; histórico preservado".into());
+                        Some(Msg::CronsDeleted.text(self.config.language).into());
                     let mut outcome = ClientShellInput::default();
                     self.refresh_crons(&mut outcome);
                     return (true, outcome.actions);
                 }
                 self.crons_view.error = Some(match result {
                     Err(e) => e.message,
-                    _ => "Exclusão não confirmada pelo servidor".into(),
+                    _ => Msg::CronsDeleteUnconfirmed
+                        .text(self.config.language)
+                        .into(),
                 });
                 return (true, Vec::new());
             }
@@ -1005,7 +1016,7 @@ impl ClientShellState {
                         } else {
                             self.crons_view.confirmed_job_id = Some(job.id.clone());
                             self.crons_view.notice =
-                                Some("Crons · servidor confirmou; verificando listagem…".into());
+                                Some(Msg::CronsServerConfirmed.text(self.config.language).into());
                             self.crons_view.jobs.push(job);
                         }
                     }
@@ -1015,7 +1026,8 @@ impl ClientShellState {
                 }
                 Err(error) => {
                     self.crons_view.notice = None;
-                    self.crons_view.error = Some(format!("Crons · não salvo: {}", error.message));
+                    self.crons_view.error =
+                        Some(Msg::CronsNotSaved.fmt(self.config.language, &[&error.message]));
                     return (true, Vec::new());
                 }
             },
@@ -1037,10 +1049,9 @@ impl ClientShellState {
                         (true, outcome.actions)
                     }
                     Err(error) => {
-                        self.crons_view.error = Some(format!(
-                            "Não foi possível abrir o editor: {}",
-                            error.message
-                        ));
+                        self.crons_view.error = Some(
+                            Msg::CronsEditorFailed.fmt(self.config.language, &[&error.message]),
+                        );
                         (true, Vec::new())
                     }
                     _ => (true, Vec::new()),

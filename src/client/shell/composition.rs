@@ -162,10 +162,13 @@ impl ClientShellState {
             .dictate
             .label()
             .unwrap_or_else(|| "unset".to_owned());
-        if let Some(review) = self
-            .voice_review
-            .render(cols, rows, &self.config.palette, &stop_hint)
-        {
+        if let Some(review) = self.voice_review.render(
+            cols,
+            rows,
+            &self.config.palette,
+            &stop_hint,
+            self.config.language,
+        ) {
             return Some(review.into());
         }
         if self.view == ClientShellView::Usage {

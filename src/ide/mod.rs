@@ -41,6 +41,7 @@ const CSRF_HEADER: &str = "x-mercury-ide";
 const INDEX_HTML: &str = include_str!("static/index.html");
 const APP_JS: &str = include_str!("static/app.js");
 const LIB_JS: &str = include_str!("static/lib.js");
+const I18N_JS: &str = include_str!("static/i18n.js");
 const STYLE_CSS: &str = include_str!("static/style.css");
 
 /// Métodos da API JSON que a IDE pode chamar. Lista explícita, sem prefixos:
@@ -263,6 +264,7 @@ enum Route {
     Index,
     AppJs,
     LibJs,
+    I18nJs,
     Favicon,
     StyleCss,
     Rpc,
@@ -277,6 +279,7 @@ impl Route {
             "/" => Some((Self::Index, "GET")),
             "/app.js" => Some((Self::AppJs, "GET")),
             "/lib.js" => Some((Self::LibJs, "GET")),
+            "/i18n.js" => Some((Self::I18nJs, "GET")),
             "/favicon.ico" => Some((Self::Favicon, "GET")),
             "/style.css" => Some((Self::StyleCss, "GET")),
             "/api/rpc" => Some((Self::Rpc, "POST")),
@@ -357,6 +360,7 @@ fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
         Route::Index => Response::html(INDEX_HTML),
         Route::AppJs => Response::javascript(APP_JS),
         Route::LibJs => Response::javascript(LIB_JS),
+        Route::I18nJs => Response::javascript(I18N_JS),
         // Não há favicon distribuído: 204 evita um 404 automático do navegador.
         Route::Favicon => Response::text(204, ""),
         Route::StyleCss => Response::css(STYLE_CSS),

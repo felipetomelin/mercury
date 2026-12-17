@@ -2,7 +2,7 @@ use super::*;
 use crate::api::schema::{HistoryHitInfo, HistoryResumeInfo, Method, ResponseResult};
 
 fn prepared() -> ClientShellState {
-    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let mut state = ClientShellState::new(pt_config());
     state.set_snapshot(Box::new(snapshot()));
     state.set_pane_surface(surface());
     state
