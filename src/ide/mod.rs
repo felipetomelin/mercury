@@ -1,6 +1,6 @@
 //! Servidor local da IDE web (ADR 0005).
 //!
-//! Escuta só em `127.0.0.1`, exige token por sessão (inclusive nas páginas),
+//! Escuta só em `127.0.0.1`, exige Bearer por sessão nas APIs (shell público),
 //! confere `Host` e `Origin`,
 //! e repassa ao socket JSON local apenas uma allowlist de métodos. HTTP/1.1
 //! mínimo sobre `std::net`: `hyper` só existe no lockfile como dependência
@@ -15,7 +15,7 @@ use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -30,13 +30,12 @@ const MAX_ATTACHMENT_BODY_BYTES: usize = 24 * 1024 * 1024;
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Slowloris: cada leitura tem `IO_TIMEOUT`, mas o conjunto tem prazo absoluto.
+/// Conservador para loopback: um navegador envia o cabeçalho em milissegundos.
+const HEAD_DEADLINE: Duration = Duration::from_secs(10);
+/// Corpo de até 24 MiB (anexo) em loopback; 60 s cobre clientes lentos legítimos.
+const BODY_DEADLINE: Duration = Duration::from_secs(60);
 const DRAIN_LIMIT: u64 = 1024 * 1024;
-
-/// Cookie de sessão da página (HttpOnly, SameSite=Strict); o valor é o token.
-const SESSION_COOKIE: &str = "mercury_ide";
-/// Cabeçalho exigido em `POST /api/rpc` quando a credencial é só o cookie: um
-/// cabeçalho customizado não sai de outra origem sem preflight, que não há CORS para aprovar.
-const CSRF_HEADER: &str = "x-mercury-ide";
 
 const INDEX_HTML: &str = include_str!("static/index.html");
 const APP_JS: &str = include_str!("static/app.js");
@@ -113,12 +112,18 @@ pub trait Backend: Send + Sync + 'static {
 
 pub struct IdeConfig {
     pub bind: SocketAddr,
+    /// Prazo total para receber a linha de requisição e os cabeçalhos.
+    pub head_deadline: Duration,
+    /// Prazo total para receber o corpo depois dos cabeçalhos.
+    pub body_deadline: Duration,
 }
 
 impl IdeConfig {
     pub fn loopback(port: u16) -> Self {
         Self {
             bind: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+            head_deadline: HEAD_DEADLINE,
+            body_deadline: BODY_DEADLINE,
         }
     }
 }
@@ -127,6 +132,8 @@ struct Shared {
     backend: Arc<dyn Backend>,
     token: String,
     port: u16,
+    head_deadline: Duration,
+    body_deadline: Duration,
     stop: AtomicBool,
     connections: AtomicUsize,
 }
@@ -159,6 +166,8 @@ impl IdeServer {
             backend,
             token: generate_token()?,
             port: addr.port(),
+            head_deadline: config.head_deadline,
+            body_deadline: config.body_deadline,
             stop: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
         });
@@ -177,10 +186,10 @@ impl IdeServer {
         &self.shared.token
     }
 
-    /// URL de entrada: o servidor valida `?t=` uma vez, define o cookie de sessão e
-    /// redireciona para `/` sem o token na URL.
+    /// URL de entrada: o fragmento não é enviado no HTTP; a página o captura em
+    /// sessionStorage e remove da barra antes de chamar a API com Bearer.
     pub fn url(&self) -> String {
-        format!("http://{}/?t={}", self.addr, self.token())
+        format!("http://{}/#t={}", self.addr, self.token())
     }
 }
 
@@ -305,7 +314,12 @@ fn handle_connection(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
 
 /// `Err` é uma resposta de recusa a escrever antes de fechar.
 fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
-    let head = http::read_head(stream, MAX_HEAD_BYTES)?;
+    let head = http::read_head(
+        stream,
+        MAX_HEAD_BYTES,
+        Instant::now() + shared.head_deadline,
+        IO_TIMEOUT,
+    )?;
     let request = head.request;
 
     if !host_allowed(request.header("host"), shared.port) {
@@ -326,28 +340,15 @@ fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
         .header("authorization")
         .and_then(bearer)
         .is_some_and(|provided| token_matches(&shared.token, provided));
-    let cookie_ok = request
-        .cookie(SESSION_COOKIE)
-        .is_some_and(|provided| token_matches(&shared.token, provided));
-    // A entrada troca o token por cookie e sempre limpa a query por redirect.
-    if matches!(route, Route::Index) {
-        if let Some(provided) = request.query_param("t") {
-            if !token_matches(&shared.token, provided) {
-                return Err(Response::text(401, "unauthorized"));
-            }
-            return Err(Response::redirect_with_session_cookie(
-                "/",
-                SESSION_COOKIE,
-                &shared.token,
-            ));
-        }
-    }
-    if !bearer_ok && !cookie_ok {
+    // Static shell contains no session data. Explicit Bearer is also the CSRF
+    // boundary: cross-origin scripts cannot set Authorization without preflight.
+    // No CORS approval and no ambient cookie/query authentication.
+    let public_shell = matches!(
+        route,
+        Route::Index | Route::AppJs | Route::LibJs | Route::StyleCss | Route::Favicon
+    );
+    if !public_shell && !bearer_ok {
         return Err(Response::text(401, "unauthorized"));
-    }
-    // Cookie sozinho em POST não basta: exige Bearer ou o cabeçalho customizado.
-    if !bearer_ok && request.method == "POST" && request.header(CSRF_HEADER) != Some("1") {
-        return Err(Response::text(403, "missing csrf header"));
     }
 
     let max = if matches!(route, Route::Rpc) {
@@ -355,7 +356,14 @@ fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
     } else {
         MAX_BODY_BYTES
     };
-    let body = http::read_body(stream, &request, head.leftover, max)?;
+    let body = http::read_body(
+        stream,
+        &request,
+        head.leftover,
+        max,
+        Instant::now() + shared.body_deadline,
+        IO_TIMEOUT,
+    )?;
     let response = match route {
         Route::Index => Response::html(INDEX_HTML),
         Route::AppJs => Response::javascript(APP_JS),
@@ -487,9 +495,28 @@ fn events(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
         .subscribe(json!(subscriptions))
         .map_err(|error| backend_failure(&error))?;
     http::write_sse_head(stream).map_err(|_| Response::none())?;
-    // Fluxo de longa duração: sem timeout de leitura; a escrita falha quando o cliente sai.
+    // Fluxo de longa duração. O backend devolve `TimedOut`/`WouldBlock` quando
+    // fica ocioso; cada tick vira um comentário SSE, cuja escrita falha quando
+    // o cliente já saiu e assim libera o slot e a assinatura IPC.
     for line in lines {
-        let Ok(line) = line else { break };
+        if shared.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let line = match line {
+            Ok(line) => line,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                if stream.write_all(b": keepalive\r\n\r\n").is_err() || stream.flush().is_err() {
+                    break;
+                }
+                continue;
+            }
+            Err(_) => break,
+        };
         if line.contains(['\r', '\n']) {
             continue;
         }

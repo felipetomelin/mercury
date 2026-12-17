@@ -4,12 +4,22 @@ import { t, initLang, setLang, getLang, applyStatic, onLangChange } from './i18n
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-// The HttpOnly session cookie is established only by the entry URL /?t=.
+// sessionStorage is scoped to this origin (including port) and browser tab.
+// Capture and scrub the fragment before any API call; never use a query/cookie.
+let authToken = '';
+const fragmentToken = new URLSearchParams(location.hash.slice(1)).get('t');
+if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+try { authToken = sessionStorage.getItem('mercury-ide-token') || ''; } catch (_) {}
+function setToken(value) {
+  authToken = value;
+  try { sessionStorage.setItem('mercury-ide-token', value); } catch (_) {}
+}
+if (fragmentToken !== null) setToken(fragmentToken);
 
-// Única fronteira de autenticação: cookie HttpOnly e cabeçalho CSRF.
+// Explicit Authorization is required for RPC, reads and fetch-streamed SSE.
 async function api(path, options = {}) {
-  const headers = { 'X-Mercury-IDE': '1', ...(options.body ? { 'Content-Type': 'application/json' } : {}) };
-  const response = await fetch(path, { ...options, credentials: 'same-origin', headers });
+  const headers = { 'X-Mercury-IDE': '1', ...(authToken ? { Authorization: 'Bearer ' + authToken } : {}), ...(options.body ? { 'Content-Type': 'application/json' } : {}) };
+  const response = await fetch(path, { ...options, credentials: 'omit', headers });
   if (!response.ok) {
     const error = new Error('HTTP ' + response.status);
     error.status = response.status;
@@ -114,7 +124,7 @@ async function readOutput() {
 }
 let eventRefresh;
 async function events() {
-  // fetch permite header Bearer e cookie também no SSE, sem token em query.
+  // fetch permite header Bearer também no SSE, sem token em query.
   for (;;) {
     if (S.ui !== 'token') {
       try {
@@ -165,7 +175,10 @@ function gate() {
     event.preventDefault();
     const value = $('#tok').value.trim();
     if (!value) { $('#tokm').textContent = t('gate.empty'); return; }
-    location.assign('/?t=' + encodeURIComponent(value));
+    setToken(value);
+    $('#tok').value = '';
+    S.ui = 'loading';
+    refresh();
   };
   return el('div', { class: 'gate' }, el('h2', {}, t('gate.title')), el('p', {}, t('gate.body')), form);
 }

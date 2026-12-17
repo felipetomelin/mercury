@@ -2,6 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -22,21 +23,6 @@ impl Request {
     pub fn path(&self) -> &str {
         self.target.split('?').next().unwrap_or("")
     }
-
-    /// Valor cru de um parâmetro da query (sem decodificação: o token é base64 URL-safe).
-    pub fn query_param(&self, name: &str) -> Option<&str> {
-        let (_, query) = self.target.split_once('?')?;
-        query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
-    }
-
-    /// Valor de um cookie pelo nome.
-    pub fn cookie(&self, name: &str) -> Option<&str> {
-        self.header("cookie")?
-            .split(';')
-            .find_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
-    }
 }
 
 pub struct Head {
@@ -49,7 +35,6 @@ pub struct Response {
     status: u16,
     content_type: &'static str,
     body: Vec<u8>,
-    extra_headers: Vec<String>,
 }
 
 impl Response {
@@ -58,7 +43,6 @@ impl Response {
             status,
             content_type: "text/plain; charset=utf-8",
             body: message.as_bytes().to_vec(),
-            extra_headers: Vec::new(),
         }
     }
 
@@ -67,7 +51,6 @@ impl Response {
             status: 200,
             content_type: "text/html; charset=utf-8",
             body: body.as_bytes().to_vec(),
-            extra_headers: Vec::new(),
         }
     }
 
@@ -76,7 +59,6 @@ impl Response {
             status: 200,
             content_type: "text/javascript; charset=utf-8",
             body: body.as_bytes().to_vec(),
-            extra_headers: Vec::new(),
         }
     }
 
@@ -85,7 +67,6 @@ impl Response {
             status: 200,
             content_type: "text/css; charset=utf-8",
             body: body.as_bytes().to_vec(),
-            extra_headers: Vec::new(),
         }
     }
 
@@ -94,7 +75,6 @@ impl Response {
             status,
             content_type: "application/json",
             body: value.to_string().into_bytes(),
-            extra_headers: Vec::new(),
         }
     }
 
@@ -104,20 +84,6 @@ impl Response {
             status: 0,
             content_type: "",
             body: Vec::new(),
-            extra_headers: Vec::new(),
-        }
-    }
-
-    /// 302 para `location` definindo um cookie de sessão HttpOnly e SameSite=Strict.
-    pub fn redirect_with_session_cookie(location: &str, name: &str, value: &str) -> Self {
-        Self {
-            status: 302,
-            content_type: "text/plain; charset=utf-8",
-            body: Vec::new(),
-            extra_headers: vec![
-                format!("Location: {location}"),
-                format!("Set-Cookie: {name}={value}; Path=/; HttpOnly; SameSite=Strict"),
-            ],
         }
     }
 }
@@ -126,7 +92,6 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         400 => "Bad Request",
-        302 => "Found",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
@@ -159,10 +124,6 @@ pub fn write_response(stream: &mut impl Write, response: &Response) -> io::Resul
         response.content_type,
         response.body.len(),
     );
-    for header in &response.extra_headers {
-        out.push_str(header);
-        out.push_str("\r\n");
-    }
     out.push_str("\r\n");
     let mut out = out.into_bytes();
     out.extend_from_slice(&response.body);
@@ -182,7 +143,24 @@ fn bad_request() -> Response {
     Response::text(400, "bad request")
 }
 
-pub fn read_head(stream: &mut TcpStream, max: usize) -> Result<Head, Response> {
+/// Limita a próxima leitura ao menor entre `per_read` e o tempo que resta até
+/// `deadline`; `false` quando o prazo total já esgotou.
+fn arm_read_timeout(stream: &TcpStream, deadline: Instant, per_read: Duration) -> bool {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return false;
+    }
+    stream
+        .set_read_timeout(Some(remaining.min(per_read)))
+        .is_ok()
+}
+
+pub fn read_head(
+    stream: &mut TcpStream,
+    max: usize,
+    deadline: Instant,
+    per_read: Duration,
+) -> Result<Head, Response> {
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 2048];
     let end = loop {
@@ -191,6 +169,9 @@ pub fn read_head(stream: &mut TcpStream, max: usize) -> Result<Head, Response> {
         }
         if buf.len() > max {
             return Err(Response::text(431, "headers too large"));
+        }
+        if !arm_read_timeout(stream, deadline, per_read) {
+            return Err(Response::text(408, "request timeout"));
         }
         match stream.read(&mut chunk) {
             Ok(0) | Err(_) => return Err(bad_request()),
@@ -253,6 +234,8 @@ pub fn read_body(
     request: &Request,
     leftover: Vec<u8>,
     max: usize,
+    deadline: Instant,
+    per_read: Duration,
 ) -> Result<Vec<u8>, Response> {
     let length = match request.header("content-length") {
         None => 0,
@@ -265,13 +248,16 @@ pub fn read_body(
     if body.len() > length {
         return Err(bad_request());
     }
-    let missing = (length - body.len()) as u64;
-    stream
-        .take(missing)
-        .read_to_end(&mut body)
-        .map_err(|_| bad_request())?;
-    if body.len() != length {
-        return Err(bad_request());
+    let mut chunk = [0u8; 16 * 1024];
+    while body.len() < length {
+        if !arm_read_timeout(stream, deadline, per_read) {
+            return Err(Response::text(408, "request timeout"));
+        }
+        let want = (length - body.len()).min(chunk.len());
+        match stream.read(&mut chunk[..want]) {
+            Ok(0) | Err(_) => return Err(bad_request()),
+            Ok(count) => body.extend_from_slice(&chunk[..count]),
+        }
     }
     Ok(body)
 }
