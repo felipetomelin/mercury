@@ -50,6 +50,16 @@ const MAX_CLIENT_SHELL_DIMENSION: u16 = 4096;
 const MAX_CLIENT_SHELL_CELLS: u32 = 1_000_000;
 const MAX_CLIENT_CELL_SIZE_PX: u32 = 4096;
 
+/// Respostas de controle (ex.: pong) pendentes por cliente. Um cliente que
+/// pinga sem ler respostas é desconectado em vez de crescer a fila sem limite.
+const MAX_PENDING_CONTROL_RESPONSES: usize = 256;
+
+/// Geometria do terminal direto: mesmos tetos do shell de cliente, para que
+/// `cols x rows` não vire bilhões de células no emulador.
+fn terminal_geometry_error(cols: u16, rows: u16) -> Option<&'static str> {
+    client_shell_geometry_error(crate::protocol::ClientSurfaceSize { cols, rows }, 0, 0)
+}
+
 fn client_shell_geometry_error(
     surface_size: crate::protocol::ClientSurfaceSize,
     cell_width_px: u32,
@@ -239,6 +249,11 @@ impl ClientControlWriter {
     pub(crate) fn send(&self, data: Vec<u8>) -> Result<(), SendError<Vec<u8>>> {
         self.queue.send_control(data)
     }
+
+    /// Como `send`, mas recusa quando já há `max` itens de controle pendentes.
+    fn send_bounded(&self, data: Vec<u8>, max: usize) -> Result<(), SendError<Vec<u8>>> {
+        self.queue.send_control_bounded(data, max)
+    }
 }
 
 impl ClientRenderWriter {
@@ -310,6 +325,16 @@ impl ClientWriterQueue {
     fn send_control(&self, data: Vec<u8>) -> Result<(), SendError<Vec<u8>>> {
         let mut state = self.lock_state();
         if !state.writer_alive {
+            return Err(SendError(data));
+        }
+        state.control.push_back(data);
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    fn send_control_bounded(&self, data: Vec<u8>, max: usize) -> Result<(), SendError<Vec<u8>>> {
+        let mut state = self.lock_state();
+        if !state.writer_alive || state.control.len() >= max {
             return Err(SendError(data));
         }
         state.control.push_back(data);
@@ -732,6 +757,15 @@ pub(crate) fn handle_client_handshake(
                 let _ = protocol::write_message(&mut stream, &welcome);
                 return Ok(());
             }
+            if let Some(reason) = terminal_geometry_error(cols, rows) {
+                let welcome = ServerMessage::Welcome {
+                    version: PROTOCOL_VERSION,
+                    encoding: RenderEncoding::TerminalAnsi,
+                    error: Some(reason.into()),
+                };
+                let _ = protocol::write_message(&mut stream, &welcome);
+                return Ok(());
+            }
             let (cols, rows) = clamp_terminal_size(cols, rows);
             (cols, rows, cell_width_px, cell_height_px, pixel_mouse, None)
         }
@@ -1141,6 +1175,12 @@ fn client_read_loop_with_endpoint_controls(
                 cell_height_px,
                 pixel_mouse,
             } => {
+                if let Some(reason) = terminal_geometry_error(cols, rows) {
+                    warn!(client_id, %reason, "invalid terminal resize, closing");
+                    let _ = server_event_tx
+                        .blocking_send(ServerEvent::ClientDisconnected { client_id });
+                    break;
+                }
                 let (clamped_cols, clamped_rows) = clamp_terminal_size(cols, rows);
                 ServerEvent::ClientResize {
                     client_id,
@@ -1357,8 +1397,12 @@ fn client_read_loop_with_endpoint_controls(
                 };
                 let mut framed = Vec::new();
                 if protocol::write_message(&mut framed, &response).is_err()
-                    || writer.send(framed).is_err()
+                    || writer
+                        .send_bounded(framed, MAX_PENDING_CONTROL_RESPONSES)
+                        .is_err()
                 {
+                    let _ = server_event_tx
+                        .blocking_send(ServerEvent::ClientDisconnected { client_id });
                     break;
                 }
                 continue;
@@ -1836,6 +1880,113 @@ mod tests {
             clamp_terminal_size(MIN_CLIENT_COLS, MIN_CLIENT_ROWS),
             (MIN_CLIENT_COLS, MIN_CLIENT_ROWS)
         );
+    }
+
+    #[test]
+    fn terminal_geometry_rejects_billions_of_cells_but_keeps_real_terminals() {
+        assert!(terminal_geometry_error(80, 24).is_none());
+        assert!(terminal_geometry_error(500, 200).is_none());
+        assert!(terminal_geometry_error(u16::MAX, u16::MAX).is_some());
+        assert!(terminal_geometry_error(MAX_CLIENT_SHELL_DIMENSION + 1, 10).is_some());
+        assert!(terminal_geometry_error(4096, 4096).is_some());
+    }
+
+    #[test]
+    fn client_read_loop_closes_on_unsafe_direct_resize() {
+        let (mut client_stream, server_stream, _path) =
+            local_stream_pair("client-read-unsafe-direct-resize");
+        let (server_event_tx, mut server_event_rx) = mpsc::channel(4);
+        let should_quit = Arc::new(AtomicBool::new(false));
+        let read_quit = should_quit.clone();
+        let handle = std::thread::spawn(move || {
+            client_read_loop(server_stream, 7, &server_event_tx, &read_quit)
+        });
+        protocol::write_message(
+            &mut client_stream,
+            &ClientMessage::Resize {
+                cols: u16::MAX,
+                rows: u16::MAX,
+                cell_width_px: 8,
+                cell_height_px: 16,
+                pixel_mouse: false,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            recv_server_event(&mut server_event_rx, "unsafe direct resize"),
+            ServerEvent::ClientDisconnected { client_id: 7 }
+        ));
+        handle.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn handshake_rejects_unsafe_terminal_geometry_with_an_error_welcome() {
+        let (mut client_stream, server_stream, _path) =
+            local_stream_pair("client-handshake-unsafe-geometry");
+        let (server_event_tx, mut server_event_rx) = mpsc::channel(4);
+        let should_quit = Arc::new(AtomicBool::new(false));
+        let handshake_quit = should_quit.clone();
+        let handle = std::thread::spawn(move || {
+            handle_client_handshake(server_stream, 42, &server_event_tx, &handshake_quit)
+        });
+        protocol::write_message(
+            &mut client_stream,
+            &ClientMessage::TerminalHello {
+                version: PROTOCOL_VERSION,
+                cols: u16::MAX,
+                rows: u16::MAX,
+                cell_width_px: 8,
+                cell_height_px: 16,
+                pixel_mouse: false,
+            },
+        )
+        .unwrap();
+        let welcome: ServerMessage =
+            protocol::read_message(&mut client_stream, MAX_FRAME_SIZE).expect("read welcome");
+        assert!(matches!(
+            welcome,
+            ServerMessage::Welcome { error: Some(_), .. }
+        ));
+        handle.join().unwrap().unwrap();
+        assert!(server_event_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn health_ping_flood_without_a_reader_is_bounded_and_disconnects() {
+        let (mut client_stream, server_stream, _path) = local_stream_pair("client-ping-flood");
+        let (server_event_tx, mut server_event_rx) = mpsc::channel(4);
+        let should_quit = Arc::new(AtomicBool::new(false));
+        let read_quit = should_quit.clone();
+        let (writer, queue) = test_queue_writer();
+        let control = writer.control.clone();
+        let handle = std::thread::spawn(move || {
+            client_read_loop_with_endpoint_controls(
+                server_stream,
+                7,
+                &server_event_tx,
+                &read_quit,
+                Some(&control),
+            )
+        });
+        let mut pings = Vec::new();
+        for _ in 0..(MAX_PENDING_CONTROL_RESPONSES * 4) {
+            protocol::write_message(
+                &mut pings,
+                &ClientMessage::EndpointControl {
+                    kind: crate::protocol::endpoint::HEALTH_PING_KIND.into(),
+                    data: "p".into(),
+                },
+            )
+            .unwrap();
+        }
+        // The server may close mid-write once the budget is exhausted.
+        let _ = client_stream.write_all(&pings);
+        assert!(matches!(
+            recv_server_event(&mut server_event_rx, "ping flood disconnect"),
+            ServerEvent::ClientDisconnected { client_id: 7 }
+        ));
+        handle.join().unwrap().unwrap();
+        assert!(queue.lock_state().control.len() <= MAX_PENDING_CONTROL_RESPONSES);
     }
 
     #[test]
