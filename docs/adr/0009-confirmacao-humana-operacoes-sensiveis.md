@@ -1,4 +1,4 @@
-# ADR 0007 — Confirmação humana de operações sensíveis (E-01)
+# ADR 0009 — Confirmação humana de operações sensíveis (E-01)
 
 - Data: 2026-12-17.
 - Decisão de produto: **aprovada pelo usuário** — exigir confirmação humana,

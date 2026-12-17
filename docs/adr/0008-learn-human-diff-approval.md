@@ -1,4 +1,4 @@
-# ADR 0007 — Learn: proposals before human diff approval (D03)
+# ADR 0008 — Learn: proposals before human diff approval (D03)
 
 Date: 2026-12-17
 Status: decision accepted; proposal/review implemented; trusted approval transport pending

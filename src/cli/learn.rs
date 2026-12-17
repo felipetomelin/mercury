@@ -328,7 +328,7 @@ fn local_review_diff(root: &std::path::Path, id: &str) -> io::Result<String> {
         }
     }
     diff.push_str(
-        "No approval endpoint exists; the trusted human-input contract is pending (ADR 0007).\n",
+        "No approval endpoint exists; the trusted human-input contract is pending (ADR 0008).\n",
     );
     Ok(diff)
 }

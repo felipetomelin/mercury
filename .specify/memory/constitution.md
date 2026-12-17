@@ -88,6 +88,6 @@ principle III and the 2026-11-05 decision above, without rewriting their history
 Managed memory remains enabled and reversible, with generated knowledge marked
 proposed. Approval must not be accepted through an untrusted agent/general API.
 Until a trusted human-input channel exists, persist/review proposals and fail
-closed on application. Contract and E01 dependency: `docs/adr/0007-learn-human-diff-approval.md`.
+closed on application. Contract and E01 dependency: `docs/adr/0008-learn-human-diff-approval.md`.
 
 **Version**: 1.3.0 | **Recorded**: 2026-10-06 | **Amended**: 2026-12-17

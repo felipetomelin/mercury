@@ -38,7 +38,7 @@ caminho e hashes antes/depois. `learn diff` e a TUI continuam mostrando somente
 o resumo redigido. Revisar não aprova nem escreve. Não existe `learn approve`:
 a aplicação está bloqueada até existir um canal de entrada humana autenticada,
 pois agente, stdin ou PTY não comprovam aprovação humana. Contrato e dependência
-E01 em `docs/adr/0007-learn-human-diff-approval.md`. As propostas não entram em
+E01 em `docs/adr/0008-learn-human-diff-approval.md`. As propostas não entram em
 undo ou recuperação de escrita interrompida; alterações antigas aplicadas ainda
 podem ser revertidas. As contagens públicas existentes não incluem um contador
 de propostas; consulte as linhas `proposed` da listagem.
