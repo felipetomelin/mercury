@@ -234,18 +234,17 @@ pub(crate) fn home_dir() -> io::Result<PathBuf> {
 #[cfg(test)]
 pub(crate) struct IntegrationEnvLock {
     _guard: MutexGuard<'static, ()>,
-    #[cfg(windows)]
-    appdata: Option<std::ffi::OsString>,
+    environment: Vec<(&'static str, Option<std::ffi::OsString>)>,
 }
 
 #[cfg(test)]
 impl Drop for IntegrationEnvLock {
     fn drop(&mut self) {
-        #[cfg(windows)]
-        if let Some(appdata) = self.appdata.take() {
-            std::env::set_var("APPDATA", appdata);
-        } else {
-            std::env::remove_var("APPDATA");
+        for (name, value) in &self.environment {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
         }
     }
 }
@@ -256,14 +255,33 @@ pub(crate) fn integration_env_lock() -> IntegrationEnvLock {
     let guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
     IntegrationEnvLock {
         _guard: guard,
-        #[cfg(windows)]
-        appdata: std::env::var_os("APPDATA"),
+        // Fixtures deliberately remove these variables during cleanup; restore
+        // the caller's environment before releasing the lock, including on panic.
+        environment: ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "APPDATA"]
+            .into_iter()
+            .map(|name| (name, std::env::var_os(name)))
+            .collect(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn integration_fixture_restores_home_and_xdg_after_cleanup() {
+        let before = ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]
+            .map(|name| (name, std::env::var_os(name)));
+        {
+            let _lock = integration_env_lock();
+            for (name, _) in &before {
+                std::env::remove_var(name);
+            }
+        }
+        for (name, value) in before {
+            assert_eq!(std::env::var_os(name), value, "fixture leaked {name}");
+        }
+    }
 
     #[test]
     fn opencode_state_dir_defaults_to_local_state() {

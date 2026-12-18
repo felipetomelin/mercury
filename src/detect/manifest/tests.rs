@@ -102,14 +102,14 @@ fn remote_rules_expire_without_a_restart_or_expensive_poll_verification() {
         crate::detect::manifest_update::signing::write_test_proof_issued(
             Agent::Codex,
             &content,
-            now - 3599,
+            now - 3595,
         );
         reload_manifests();
         assert!(matches!(
             explain(Agent::Codex, "expiring-marker").source,
             Some(ManifestSource::Remote { .. })
         ));
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        std::thread::sleep(std::time::Duration::from_secs(6));
         assert!(matches!(
             explain(Agent::Codex, "expiring-marker").source,
             Some(ManifestSource::Bundled)

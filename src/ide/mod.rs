@@ -345,7 +345,12 @@ fn serve(stream: &mut TcpStream, shared: &Shared) -> Result<(), Response> {
     // No CORS approval and no ambient cookie/query authentication.
     let public_shell = matches!(
         route,
-        Route::Index | Route::AppJs | Route::LibJs | Route::StyleCss | Route::Favicon
+        Route::Index
+            | Route::AppJs
+            | Route::LibJs
+            | Route::I18nJs
+            | Route::StyleCss
+            | Route::Favicon
     );
     if !public_shell && !bearer_ok {
         return Err(Response::text(401, "unauthorized"));
