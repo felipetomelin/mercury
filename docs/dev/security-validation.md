@@ -56,6 +56,12 @@ to 0008; the older IDE decision still points to 0007. No decision was deleted.
   clamping before the new upper-limit check. Client-shell empty surfaces remain
   rejected; oversized direct terminals remain rejected. Focused real-server and
   geometry regression commands each exited 0.
+- A post-merge **range** diff check (base to HEAD, not merely a clean working
+  tree) found a trailing blank context line in the newly tracked vendor patch,
+  exit 2. Removed only that final context line and adjusted the hunk counts;
+  vendored Zig source is unchanged. Reverse-apply validation and all 9 vendor
+  contract tests passed (exit 0). The final range diff is also checked; a clean
+  working tree alone is not evidence that the imported diff is whitespace-clean.
 
 ## Evidence retained from ignored worker reports
 
