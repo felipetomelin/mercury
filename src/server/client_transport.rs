@@ -57,6 +57,9 @@ const MAX_PENDING_CONTROL_RESPONSES: usize = 256;
 /// Geometria do terminal direto: mesmos tetos do shell de cliente, para que
 /// `cols x rows` não vire bilhões de células no emulador.
 fn terminal_geometry_error(cols: u16, rows: u16) -> Option<&'static str> {
+    // Direct terminals historically clamp an empty/small size. Keep that
+    // contract without relaxing the upper bounds or the shell's empty check.
+    let (cols, rows) = clamp_terminal_size(cols, rows);
     client_shell_geometry_error(crate::protocol::ClientSurfaceSize { cols, rows }, 0, 0)
 }
 
@@ -1884,6 +1887,8 @@ mod tests {
 
     #[test]
     fn terminal_geometry_rejects_billions_of_cells_but_keeps_real_terminals() {
+        assert!(terminal_geometry_error(0, 0).is_none());
+        assert!(terminal_geometry_error(1, 1).is_none());
         assert!(terminal_geometry_error(80, 24).is_none());
         assert!(terminal_geometry_error(500, 200).is_none());
         assert!(terminal_geometry_error(u16::MAX, u16::MAX).is_some());
