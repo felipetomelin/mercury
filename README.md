@@ -4,177 +4,169 @@
 
 <p align="center">
   <strong>Know which agent is waiting.</strong><br />
-  A terminal workspace for Claude Code and Codex: persistent sessions, account usage, guided scheduling, and local Markdown knowledge.
+  A terminal workspace and local web IDE for Claude Code and Codex: sessions sorted by attention, persistent terminals, account usage, guided scheduling and local Markdown knowledge.
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> · <a href="#what-you-can-do">Features</a> ·
-  <a href="#in-the-terminal">Screenshots</a> · <a href="#documentation">Docs</a> ·
-  <a href="README.pt-BR.md">Português</a>
+  <a href="#screenshots">Screenshots</a> · <a href="#languages">Languages</a> ·
+  <a href="#install">Install</a> · <a href="#requirements-and-platforms">Requirements</a> ·
+  <a href="#status">Status</a> ·
+  <a href="#documentation">Docs</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
 <p align="center">
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/built_with-Rust-dea584?style=flat-square" alt="Built with Rust" /></a>
-  <a href="#project-status"><img src="https://img.shields.io/badge/status-source_preview-7dd3fc?style=flat-square" alt="Source preview" /></a>
+  <a href="#status"><img src="https://img.shields.io/badge/version-0.10.0-7dd3fc?style=flat-square" alt="Version 0.10.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-a5f3d4?style=flat-square" alt="Apache 2.0 license" /></a>
 </p>
 
-Mercury is a terminal workspace for Claude Code and Codex. Sessions keep
-running when you detach. The sidebar sorts them by attention: the ones waiting
-on you first, the ones that finished and you have not opened next, the ones
-still working last. Usage, scheduling and local Markdown knowledge sit in the
-same window, and a local web IDE shows the same list.
+## What it is
 
-## In the terminal
+Mercury runs Claude Code and Codex sessions in one terminal workspace. Sessions
+keep running when you detach. The session list is sorted by attention: the ones
+waiting on you first (`×`), then the ones that finished and you have not opened
+(`✓`), then the ones still working (`◐`). A local web IDE (`mercury ide`) shows
+the same list, with the agent output, a composer and a message queue. Usage,
+scheduling and Markdown knowledge live in the same window.
 
-### See account limits at a glance
+## Screenshots
+
+All images use fictional demo data (projects such as `acme-api` and
+`billing-web`) and an isolated, synthetic setup. The interface is shown in
+English, its default. PT-BR screenshots are in [Languages](#languages). See
+[how they were generated](assets/mercury/README.md).
+
+### Web IDE
+
+<img src="assets/mercury/ide-desktop.png" alt="Mercury web IDE on desktop: sessions grouped by urgency on the left, the selected agent output in the middle and agent details on the right" width="100%" />
+
+Three columns: sessions by urgency, the selected agent's recent output, and its
+details. Opening a session marks its completion as seen, in the IDE and in the
+terminal alike.
+
+<img src="assets/mercury/ide-composer.png" alt="Mercury web IDE composer with an attached image, a pasted file path and the message queue tab" width="100%" />
+
+The composer takes attachments (images up to 16 MiB, 20 per message) and pasted
+paths. The **Queue** tab lists messages you explicitly queued for a session,
+with pause, resume and cancel.
+
+<img src="assets/mercury/ide-mobile.png" alt="Mercury web IDE on a phone-sized screen showing the session list grouped by urgency" width="320" />
+
+The same list works on a narrow screen.
+
+### Terminal
+
+<img src="assets/mercury/attention.png" alt="Mercury terminal sidebar with sessions sorted by attention: one needing you, one finished and unseen, two working" width="100%" />
+
+The sidebar header counts each state, and the list follows the same order.
 
 <img src="assets/mercury/usage.png" alt="Mercury Usage tab showing Claude Enterprise, Codex Business, remaining quota, cache and local activity" width="100%" />
 
 Account limits are separate from local token and cost history. When a provider
-does not report a quota, Mercury explains that instead of inventing a number.
-
-### Schedule work without writing cron expressions
+does not report a quota, Mercury says so instead of inventing a number.
 
 <img src="assets/mercury/crons.png" alt="Mercury scheduling form with a weekday preset, explicit timezone, next occurrence, executor and review controls" width="100%" />
 
 Choose a schedule and executor, check the timezone and next run, then review
-before saving. Edit, pause, run now, and delete are available in the interface.
+before saving.
 
-<sub>Images use the actual Mercury renderer with fictional demo data. The current
-interface includes Portuguese labels. See <a href="assets/mercury/README.md">asset sources and regeneration</a>.</sub>
+## Languages
 
-## What you can do
+The interface is in English by default. PT-BR is supported as an option:
 
-| Capability | In practice |
-| --- | --- |
-| **Persistent workspaces** | Keep agent terminals running while the client is detached; organize work with tabs and panes. |
-| **Connected-account usage** | Read Codex and Claude account metadata, available limits, resets and the age of each reading. |
-| **Guided scheduling** | Pick weekdays, daily/monthly schedules, intervals or a one-time run; advanced cron expressions remain available. |
-| **Agent routing** | Apply routing rules to Codex/Claude tasks and inspect the selection before submitting work. |
-| **Markdown memory + GraphRAG** | Index an Obsidian-compatible vault, retrieve source passages, and generate cited answers with opt-in model access. |
-| **History and Learn** | Find past conversations; keep managed memory current, with backups, an audit trail and undo. |
+- **Terminal UI and CLI:** set `[ui] language = "pt-BR"` in the config, or use
+  the `language` tab in the settings. `mercury config language` prints the
+  effective language.
+- **Web IDE:** use the EN | PT-BR picker in the header, or open the URL with
+  `?lang=pt-BR`.
 
-## Quick start
+A config written before this option existed has no `[ui]` section and now shows
+English. Details are in [Interface language](docs/dev/i18n.md).
 
-### 1. Install the prerequisites
+The web IDE in Portuguese (PT-BR), with the EN | PT-BR picker in the header:
 
-- [Rust through rustup](https://rustup.rs/). The toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
-- [Zig 0.16.0](https://ziglang.org/download/) on `PATH`, or set `ZIG` to its executable. Mercury uses the vendored Ghostty terminal library.
-- Codex CLI and/or Claude Code, installed and authenticated separately.
+<img src="assets/mercury/ide-desktop-pt-br.png" alt="Mercury web IDE in Portuguese (PT-BR), with the EN | PT-BR language picker in the header" width="100%" />
 
-### 2. Install and open Mercury
+The terminal Usage tab in Portuguese (PT-BR):
+
+<img src="assets/mercury/usage-pt-br.png" alt="Mercury Usage tab in Portuguese (PT-BR)" width="100%" />
+
+## Install
+
+Prebuilt binaries, Homebrew, npm and a one-line installer are **coming soon,
+after the 0.10.0 release is published**. Today the release exists only as a
+draft, so `brew install` and `npm install` do not work yet. What works now is
+building from source:
 
 ```sh
 git clone https://github.com/felipetomelin/mercury.git
 cd mercury
 bash scripts/install-local.sh
+mercury --version
 mercury config check
 mercury
 ```
 
-The installer builds from source and adds the command under `~/.local/bin`,
-without `sudo`. Once that directory is on your `PATH`, run **`mercury` from any
-directory**. If needed, the installer prints the exact PATH setup command.
+The installer builds a locked release binary and links it at
+`~/.local/bin/mercury`, without `sudo`. The first build takes several minutes.
+Put `~/.local/bin` on your `PATH` (the installer prints the exact line).
+Updating, custom prefixes, keeping a debug setup and uninstalling are in
+[installation, updating and removal](docs/dev/local-install.md). The planned
+release flow is in the [release pipeline notes](docs/dev/release.md).
 
-Already using a debug build? Install with `--profile dev` to keep your
-`mercury-dev` configuration, sessions and local memory. Release uses separate
-`mercury` data. See [installation, updating and removal](docs/dev/local-install.md).
-Prebuilt releases, package-manager installation and the Mercury update feed
-are not published yet.
-
-### 3. Explore the workspace
-
-Click **usage**, **crons**, **history**, **learn** or **knowledge** in the tab bar.
-In the default keymap, `Ctrl+B` then `u` opens Usage and `Ctrl+B` then `Shift+C`
-opens Crons. Use `a` to create a schedule, `e` to edit and `d` to delete it.
-
-With Mercury running, a second terminal can inspect its state:
+Then open the web IDE in a second terminal, with the server running:
 
 ```sh
-mercury status
-mercury cron list
-mercury cron doctor
-mercury knowledge status --json
+mercury ide --open
 ```
 
-## Bring your notes into the workflow
+It listens on `127.0.0.1` only and prints a URL with a session token.
 
-Mercury reads Markdown files directly, including Obsidian-style links. Obsidian
-does not need to be running. Start with local indexing in your Mercury config:
+## Requirements and platforms
 
-```toml
-[knowledge]
-enabled = true
-vault = "/absolute/path/to/your/vault"
-allow_external = false
-```
+- Claude Code and/or Codex CLI, installed and authenticated separately.
+- To build: [Rust through rustup](https://rustup.rs/) (toolchain pinned in
+  [`rust-toolchain.toml`](rust-toolchain.toml)) and
+  [Zig 0.16.0](https://ziglang.org/download/) on `PATH` (or `ZIG` set).
 
-After reloading the config:
-
-```sh
-mercury server reload-config
-mercury knowledge index --json
-mercury knowledge search --query "deployment decisions" --json
-```
-
-Text search and explicit links stay local. Graph extraction, model-assisted search
-and generated answers use your authenticated Codex/Claude CLIs only after explicit
-configuration of external access. Responses carry source references; inferred
-relations remain distinct from reviewed decisions.
-
-With external processing configured, completed tasks in registered main agent
-sessions produce immutable checkpoints, even while the chat stays open. Learn
-updates managed memory and Knowledge publishes proposed notes independently.
-Notes are indexed locally and included in GraphRAG automatically. A background
-monitor picks up vault edits; durable queues, retries and a daily call limit
-control automatic work. Explicit `enabled = false` settings remain respected.
-
-→ [Continuous learning and automation](docs/knowledge/continuous-learning.md)
-→ [Knowledge and GraphRAG setup](docs/knowledge/README.md)
-
-## Conversation restore
-
-Mercury resumes saved agent conversations by default and prepares installed
-Claude/Codex session hooks at server startup. Missing saved identities produce
-a recovery warning. Automatic setup and native resume can be disabled separately;
-explicit integration uninstalls are remembered.
-
-→ [Automatic conversation restore](docs/dev/automatic-session-resume.md)
-
-## Project status
-
-An independent project under active development, based on
-[herdr v0.9.3](https://github.com/herdrdev/herdr/tree/v0.9.3).
-
-| Platform | Current status |
+| Platform | Status |
 | --- | --- |
-| **macOS** | Local development and validation environment. |
-| **Linux** | Build paths exist; needs platform-specific qualification. |
-| **Windows** | Experimental; local Knowledge storage currently requires Unix permissions. |
+| macOS (Apple silicon, Intel) | Release targets. Validated locally on Apple silicon. |
+| Linux (x86_64, aarch64) | Release targets. Not yet exercised on real hardware. |
+| Windows | Not supported for now. |
 
-Detach preserves running processes while the server remains alive. Server/machine
-restart can restore saved layout/session state; it does not preserve the original
+## Status
+
+Version 0.10.0, the first one to be published. Open source under Apache 2.0.
+The macOS binary is **not signed or notarized**, so Gatekeeper will warn about a
+downloaded binary. Building from source avoids that.
+
+Voice dictation is experimental, off by default and available only in the
+terminal UI on macOS. It is not part of the web IDE.
+
+Detach keeps processes running while the server is alive. Restarting the server
+or the machine can restore saved layout and session state, but not the original
 processes. Provider limits depend on what each account and CLI exposes. Learn and
-Knowledge are enabled by default; external model processing requires explicit
-configuration. See [continuous learning](docs/knowledge/continuous-learning.md) and
-the [Usage/Cron validation report](docs/dev/usage-cron-009-review.md)
-for the tested scope and known limits.
+Knowledge use external models only after explicit configuration.
 
 ## Documentation
 
 - [Usage, scheduling and memory guide](docs/dev/usage-cron-guide.md)
-- [Knowledge / Obsidian / GraphRAG](docs/knowledge/README.md)
+- [Knowledge / Obsidian / GraphRAG](docs/knowledge/README.md) and [continuous learning](docs/knowledge/continuous-learning.md)
+- [Automatic conversation restore](docs/dev/automatic-session-resume.md)
+- [Local installation](docs/dev/local-install.md) · [Release pipeline](docs/dev/release.md)
+- [Web IDE tests](src/ide/static/test/README.md)
 - [Development and advanced local operation](DEVELOPMENT.md)
 - [API schema](docs/next/api/mercury-api.schema.json)
-- [Plan and implementation history](PLAN.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## Credits and license
 
-Mercury builds on herdr and the work of its contributors. Terminal rendering uses
-Ghostty components; vendored dependencies retain their notices and licenses.
-Mercury adds account usage, routing, guided scheduling, history, local knowledge
-and managed continuous-learning workflows to this foundation.
+Mercury is an independent project based on
+[herdr v0.9.3](https://github.com/herdrdev/herdr/tree/v0.9.3) and the work of
+its contributors. Terminal rendering uses Ghostty components; vendored
+dependencies keep their notices and licenses. Mercury adds the attention-sorted
+session list, the web IDE, account usage, routing, guided scheduling, history,
+local knowledge and managed continuous learning on top of that foundation.
 
 [Apache License 2.0](LICENSE) · [Attribution and modifications](NOTICE)

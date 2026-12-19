@@ -1,5 +1,9 @@
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+#[path = "path_security_tests.rs"]
+mod path_security_tests;
+
 use tracing::warn;
 
 use super::{model::LoadedConfig, Config, CONFIG_PATH_ENV_VAR};
@@ -26,6 +30,10 @@ const KNOWN_TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
     "worktrees",
 ];
 
+#[cfg(test)]
+#[path = "missing_home_tests.rs"]
+mod missing_home_tests;
+
 pub fn app_dir_name() -> &'static str {
     if cfg!(debug_assertions) {
         "mercury-dev"
@@ -34,16 +42,22 @@ pub fn app_dir_name() -> &'static str {
     }
 }
 
+fn xdg_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
 pub fn config_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("XDG_CONFIG_HOME") {
-        return PathBuf::from(dir).join(app_dir_name());
+    if let Some(dir) = xdg_dir("XDG_CONFIG_HOME") {
+        return dir.join(app_dir_name());
     }
     platform_config_dir()
 }
 
 pub fn state_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("XDG_STATE_HOME") {
-        return PathBuf::from(dir).join(app_dir_name());
+    if let Some(dir) = xdg_dir("XDG_STATE_HOME") {
+        return dir.join(app_dir_name());
     }
     platform_state_dir()
 }
@@ -62,7 +76,7 @@ fn platform_config_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         return PathBuf::from(home).join(format!(".config/{}", app_dir_name()));
     }
-    std::env::temp_dir().join(app_dir_name())
+    panic!("HOME is not set; set HOME or XDG_CONFIG_HOME to a private configuration directory")
 }
 
 #[cfg(not(windows))]
@@ -70,7 +84,7 @@ fn platform_config_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         PathBuf::from(home).join(format!(".config/{}", app_dir_name()))
     } else {
-        std::env::temp_dir().join(app_dir_name())
+        panic!("HOME is not set; set HOME or XDG_CONFIG_HOME to a private configuration directory")
     }
 }
 
@@ -88,7 +102,7 @@ fn platform_state_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         return PathBuf::from(home).join(format!(".local/state/{}", app_dir_name()));
     }
-    std::env::temp_dir().join(format!("{}-state", app_dir_name()))
+    panic!("HOME is not set; set HOME or XDG_STATE_HOME to a private state directory")
 }
 
 #[cfg(not(windows))]
@@ -96,7 +110,7 @@ fn platform_state_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         PathBuf::from(home).join(format!(".local/state/{}", app_dir_name()))
     } else {
-        std::env::temp_dir().join(format!("{}-state", app_dir_name()))
+        panic!("HOME is not set; set HOME or XDG_STATE_HOME to a private state directory")
     }
 }
 
@@ -992,6 +1006,28 @@ mod tests {
 
         std::env::remove_var(CONFIG_PATH_ENV_VAR);
         let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn load_live_config_applies_the_ui_language() {
+        let loaded = load_live_config_from_str("[ui]\nlanguage = \"pt-BR\"\n").unwrap();
+        assert_eq!(loaded.config.ui.language, crate::i18n::Language::PtBr);
+        assert!(loaded.invalid_sections.is_empty());
+
+        let default = load_live_config_from_str("[ui]\nsidebar_width = 30\n").unwrap();
+        assert_eq!(default.config.ui.language, crate::i18n::Language::En);
+    }
+
+    #[test]
+    fn load_live_config_marks_ui_invalid_for_an_unknown_language() {
+        let loaded = load_live_config_from_str("[ui]\nlanguage = \"fr\"\n").unwrap();
+        assert_eq!(loaded.invalid_sections, vec!["ui"]);
+        assert_eq!(loaded.config.ui.language, crate::i18n::Language::En);
+        assert!(
+            loaded.diagnostics.iter().any(|d| d.contains("language")),
+            "{:?}",
+            loaded.diagnostics
+        );
     }
 
     #[test]

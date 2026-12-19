@@ -3,9 +3,54 @@ use std::io::{self, Read};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 #[cfg(unix)]
 use interprocess::local_socket::traits::Stream as _;
+
+/// Teto global de threads de conexão de um listener. Sem ele, qualquer processo
+/// com acesso ao socket cria uma thread (e buffers) por conexão sem limite.
+#[derive(Clone)]
+pub(crate) struct ConnectionGate {
+    active: Arc<AtomicUsize>,
+    max: usize,
+}
+
+struct ConnectionPermit(Arc<AtomicUsize>);
+
+impl Drop for ConnectionPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl ConnectionGate {
+    pub(crate) fn new(max: usize) -> Self {
+        Self {
+            active: Arc::new(AtomicUsize::new(0)),
+            max,
+        }
+    }
+
+    /// Roda `work` numa thread nova se houver vaga. `false` quando o teto foi
+    /// atingido ou a thread não pôde ser criada; `work` não roda e seus
+    /// recursos (inclusive o stream) são liberados.
+    pub(crate) fn spawn(&self, name: &str, work: impl FnOnce() + Send + 'static) -> bool {
+        if self.active.fetch_add(1, Ordering::SeqCst) >= self.max {
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            return false;
+        }
+        let permit = ConnectionPermit(Arc::clone(&self.active));
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let _permit = permit;
+                work();
+            })
+            .is_ok()
+    }
+}
 
 pub(crate) type LocalListener = interprocess::local_socket::Listener;
 pub(crate) type LocalStream = interprocess::local_socket::Stream;
@@ -429,5 +474,40 @@ mod tests {
     #[cfg(windows)]
     fn temp_socket_marker_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("mercury-{name}-{}.sock", std::process::id()))
+    }
+}
+
+#[cfg(test)]
+mod connection_gate_tests {
+    use super::ConnectionGate;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn refuses_past_the_cap_and_frees_the_slot_when_work_ends() {
+        let gate = ConnectionGate::new(2);
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = std::sync::Arc::new(std::sync::Mutex::new(release_rx));
+        let blocker = |rx: std::sync::Arc<std::sync::Mutex<mpsc::Receiver<()>>>| {
+            move || {
+                let _ = rx.lock().unwrap().recv();
+            }
+        };
+        assert!(gate.spawn("t", blocker(release_rx.clone())));
+        assert!(gate.spawn("t", blocker(release_rx.clone())));
+        let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ran_in_work = ran.clone();
+        assert!(!gate.spawn("t", move || {
+            ran_in_work.store(true, std::sync::atomic::Ordering::SeqCst)
+        }));
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+
+        release_tx.send(()).unwrap();
+        let started = Instant::now();
+        while !gate.spawn("t", || {}) {
+            assert!(started.elapsed() < Duration::from_secs(3), "slot not freed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        release_tx.send(()).unwrap();
     }
 }

@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::render::put_text;
 use super::*;
+use crate::i18n::Msg;
 
 static NEXT_HISTORY_AGENT: AtomicU32 = AtomicU32::new(0);
 
@@ -55,7 +56,7 @@ pub(super) fn render_history_view(
         area.x.saturating_add(1),
         area.y,
         area.width.saturating_sub(1),
-        "History · conversas Claude + Codex",
+        Msg::HistoryTitle.text(config.language),
         Style::default()
             .fg(palette.accent)
             .bg(palette.panel_bg)
@@ -64,14 +65,21 @@ pub(super) fn render_history_view(
     if area.height < 2 {
         return;
     }
-    let provider = state.provider.as_deref().unwrap_or("todos");
-    let project = state.cwd.as_deref().unwrap_or("todos");
+    let lang = config.language;
+    let provider = state
+        .provider
+        .as_deref()
+        .unwrap_or_else(|| Msg::HistoryAll.text(lang));
+    let project = state
+        .cwd
+        .as_deref()
+        .unwrap_or_else(|| Msg::HistoryAll.text(lang));
     let date = match state.date_mode {
         1 => "30d",
         2 => "7d",
-        _ => "todas",
+        _ => Msg::HistoryAllDates.text(lang),
     };
-    let hint = format!("/ buscar  Enter reabrir  p agente:{provider}  d data:{date}  w projeto:{project}  r atualizar  q sair");
+    let hint = Msg::HistoryHint.fmt(lang, &[&provider, &date, &project]);
     put_text(
         buffer,
         area.x.saturating_add(1),
@@ -84,14 +92,20 @@ pub(super) fn render_history_view(
         return;
     }
     let query = format!(
-        "{}Busca: {}{}",
+        "{}{}",
         if state.editing { "> " } else { "  " },
-        state.query,
-        if state.loading {
-            "  (carregando…)"
-        } else {
-            ""
-        }
+        Msg::SearchLabel.fmt(
+            lang,
+            &[&format!(
+                "{}{}",
+                state.query,
+                if state.loading {
+                    format!("  {}", Msg::LoadingParen.text(lang))
+                } else {
+                    String::new()
+                }
+            )],
+        )
     );
     put_text(
         buffer,
@@ -120,9 +134,9 @@ pub(super) fn render_history_view(
     }
     if state.hits.is_empty() {
         let empty = if state.loading {
-            "Buscando conversas…"
+            Msg::HistorySearching.text(lang)
         } else {
-            "Nenhuma conversa encontrada"
+            Msg::HistoryNone.text(lang)
         };
         put_text(
             buffer,
@@ -162,7 +176,7 @@ pub(super) fn render_history_view(
             .title
             .as_deref()
             .filter(|title| !title.trim().is_empty())
-            .unwrap_or("Conversa sem título");
+            .unwrap_or_else(|| Msg::HistoryUntitled.text(lang));
         let title_width = if state.query.is_empty() {
             row.width.saturating_sub(28).clamp(16, 60)
         } else {

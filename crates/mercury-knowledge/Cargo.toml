@@ -10,6 +10,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 libc = "0.2"
+regex = "1"
 mercury-router = { path = "../mercury-router" }
 mercury-usage = { path = "../mercury-usage" }
 time = { version = "0.3.47", features = ["formatting"] }

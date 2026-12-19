@@ -3,6 +3,7 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::time::Duration;
 
+use interprocess::local_socket::traits::Stream as _;
 use serde_json::{json, Value};
 
 use super::{Backend, EventLines};
@@ -10,6 +11,7 @@ use crate::api::client::ApiClient;
 use crate::api::schema::Request;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+const EVENT_IDLE_TICK: Duration = Duration::from_secs(15);
 
 pub struct SocketBackend {
     client: ApiClient,
@@ -46,6 +48,9 @@ impl Backend for SocketBackend {
         stream.write_all(serde_json::to_string(&request)?.as_bytes())?;
         stream.write_all(b"\n")?;
         stream.flush()?;
+        // Sem timeout a leitura bloquearia até o próximo evento e a conexão HTTP
+        // fechada não seria percebida; o tick ocioso vira keepalive SSE.
+        stream.set_recv_timeout(Some(EVENT_IDLE_TICK))?;
         Ok(Box::new(BufReader::new(stream).lines()))
     }
 }

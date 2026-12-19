@@ -154,6 +154,8 @@ impl Changes {
     /// `expected_before_hash` must be computed from the trusted file snapshot
     /// supplied to the reviewer, never from the reviewer's proposed response.
     /// A later human edit is a conflict before any backup or write is made.
+    /// Instructions/Skill return a durable Proposed record and never replace
+    /// the target. Exact allowlisting does not grant human diff approval.
     #[cfg(unix)]
     pub fn apply(
         &mut self,
@@ -166,6 +168,13 @@ impl Changes {
 
         let _operation = OPERATION_LOCK.lock().map_err(|_| ChangeError::Uncertain)?;
         let _jobs = mercury_cron::jobs_file_lock().map_err(|_| ChangeError::Uncertain)?;
+        let requires_approval = policy.targets().iter().any(|target| {
+            target.id == proposal.target_id
+                && matches!(
+                    target.kind,
+                    crate::policy::TargetKind::Instructions | crate::policy::TargetKind::Skill
+                )
+        });
         let proposal = policy.validate(enabled, proposal)?;
         self.reconcile_unlocked()?;
         let before = read_current(&proposal.path, proposal.max_bytes)?;
@@ -174,6 +183,16 @@ impl Changes {
         }
         if before.bytes == proposal.content {
             return Err(ChangeError::NoChange);
+        }
+        if requires_approval {
+            return Ok(self.storage.propose(PrepareChange {
+                target_id: &proposal.target_id,
+                target_path: &proposal.path,
+                source: &proposal.source,
+                reason: &proposal.reason,
+                before_bytes: &before.bytes,
+                after_bytes: &proposal.content,
+            })?);
         }
         let prepared = self.storage.prepare(PrepareChange {
             target_id: &proposal.target_id,
@@ -615,7 +634,7 @@ mod tests {
         let policy = Policy::new(vec![TargetPolicy {
             id: "instructions".into(),
             path: target.clone(),
-            kind: TargetKind::Instructions,
+            kind: TargetKind::Memory,
             max_bytes: 1024,
         }])
         .unwrap();

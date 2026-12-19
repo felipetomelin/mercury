@@ -18,6 +18,10 @@ pub(crate) fn stage(
     let extension = sanitize_extension(extension);
     let dir = ensure_staging_dir()?;
     cleanup_stale(&dir, SystemTime::now());
+    check_quota(&dir, data.len()).map_err(|err| match err {
+        AttachmentError::Io(err) => err,
+        _ => io::Error::other("clipboard image staging storage is full"),
+    })?;
     write_unique(
         &dir,
         &format!("client-{client_id}-clipboard"),
@@ -64,6 +68,11 @@ fn write_unique(
 pub(crate) const MAX_STAGED_IMAGE_BYTES: usize = crate::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD;
 /// Maximum number of attachments staged under one message id.
 pub(crate) const MAX_STAGED_ATTACHMENTS_PER_MESSAGE: usize = 20;
+/// Quota global do diretório de staging (todos os message ids e o clipboard).
+/// 500 arquivos / 512 MiB cobrem dezenas de mensagens com anexos de tamanho
+/// máximo; arquivos antigos saem sozinhos após 24 h.
+pub(crate) const MAX_STAGED_TOTAL_FILES: usize = 500;
+pub(crate) const MAX_STAGED_TOTAL_BYTES: usize = 512 * 1024 * 1024;
 const MAX_STEM_CHARS: usize = 64;
 
 #[derive(Debug)]
@@ -71,6 +80,7 @@ pub(crate) enum AttachmentError {
     TooLarge { bytes: usize, max: usize },
     UnsupportedType,
     TooManyInMessage { max: usize },
+    StorageQuotaExceeded,
     InvalidMessageId,
     Io(io::Error),
 }
@@ -133,6 +143,7 @@ fn stage_attachment_in(
                 .starts_with(&message_prefix)
         })
         .count();
+    check_quota(dir, data.len())?;
     if existing >= MAX_STAGED_ATTACHMENTS_PER_MESSAGE {
         return Err(AttachmentError::TooManyInMessage {
             max: MAX_STAGED_ATTACHMENTS_PER_MESSAGE,
@@ -248,17 +259,62 @@ fn staging_dir() -> PathBuf {
 }
 
 fn ensure_staging_dir() -> io::Result<PathBuf> {
-    let dir = staging_dir();
-    fs::create_dir_all(&dir)?;
-    let metadata = fs::metadata(&dir)?;
-    if !metadata.is_dir() {
+    ensure_staging_dir_at(&staging_dir())
+}
+
+/// Cria (0700) ou reabre o diretório de staging sem seguir symlink e exige que
+/// pertença ao usuário atual: num temporário compartilhado, outro usuário pode
+/// ter plantado o nome previsível como symlink ou diretório próprio.
+#[cfg(unix)]
+fn ensure_staging_dir_at(dir: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+
+    match fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(err),
+    }
+    // O_NOFOLLOW faz a abertura falhar se o último componente for symlink.
+    let handle = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(dir)
+        .map_err(|err| {
+            io::Error::other(format!(
+                "clipboard image staging path is not a plain directory ({}): {err}",
+                dir.display()
+            ))
+        })?;
+    let metadata = handle.metadata()?;
+    if metadata.uid() != unsafe { libc::geteuid() } {
         return Err(io::Error::other(format!(
-            "clipboard image staging path is not a directory: {}",
+            "clipboard image staging directory is not owned by the current user: {}",
             dir.display()
         )));
     }
-    restrict_dir_permissions(&dir)?;
-    Ok(dir)
+    // fchmod no descritor já verificado, não no caminho.
+    handle.set_permissions({
+        use std::os::unix::fs::PermissionsExt;
+        fs::Permissions::from_mode(0o700)
+    })?;
+    Ok(dir.to_path_buf())
+}
+
+#[cfg(windows)]
+fn ensure_staging_dir_at(dir: &Path) -> io::Result<PathBuf> {
+    match fs::create_dir(dir) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(err),
+    }
+    let metadata = fs::symlink_metadata(dir)?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(io::Error::other(format!(
+            "clipboard image staging path is not a plain directory: {}",
+            dir.display()
+        )));
+    }
+    Ok(dir.to_path_buf())
 }
 
 #[cfg(unix)]
@@ -271,15 +327,35 @@ fn restrict_file_options(options: &mut fs::OpenOptions) {
 #[cfg(windows)]
 fn restrict_file_options(_options: &mut fs::OpenOptions) {}
 
-#[cfg(unix)]
+#[cfg(all(unix, test))]
 fn restrict_dir_permissions(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 fn restrict_dir_permissions(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Quota global: conta só arquivos regulares do diretório (symlinks e
+/// subdiretórios não contam como bytes e nunca são seguidos).
+fn check_quota(dir: &Path, incoming: usize) -> Result<(), AttachmentError> {
+    let mut files = 0usize;
+    let mut bytes = 0usize;
+    for entry in fs::read_dir(dir).map_err(AttachmentError::Io)?.flatten() {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_file() {
+            files += 1;
+            bytes = bytes.saturating_add(usize::try_from(metadata.len()).unwrap_or(usize::MAX));
+        }
+    }
+    if files >= MAX_STAGED_TOTAL_FILES || bytes.saturating_add(incoming) > MAX_STAGED_TOTAL_BYTES {
+        return Err(AttachmentError::StorageQuotaExceeded);
+    }
     Ok(())
 }
 
@@ -289,9 +365,14 @@ fn cleanup_stale(dir: &Path, now: SystemTime) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
+        // `DirEntry::metadata` não segue symlink; só arquivos e links (removidos
+        // como link, nunca o alvo) são candidatos. Diretórios não são nossos.
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
+        if metadata.is_dir() {
+            continue;
+        }
         let Ok(modified) = metadata.modified() else {
             continue;
         };
@@ -327,6 +408,90 @@ mod tests {
         name: &str,
     ) -> Result<StagedAttachment, AttachmentError> {
         stage_attachment_in(dir, SystemTime::now(), message, name, PNG)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_dir_refuses_a_symlink_and_never_touches_its_target() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let base = test_dir("symlink-base");
+        let victim = test_dir("symlink-victim");
+        fs::set_permissions(&victim, fs::Permissions::from_mode(0o755)).unwrap();
+        let old = victim.join("old.txt");
+        fs::write(&old, b"keep").unwrap();
+        let staging = base.join("staging");
+        symlink(&victim, &staging).unwrap();
+
+        assert!(ensure_staging_dir_at(&staging).is_err());
+        assert_eq!(
+            fs::metadata(&victim).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert!(old.exists());
+        let _ = fs::remove_dir_all(base);
+        let _ = fs::remove_dir_all(victim);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_dir_is_created_private_and_reused() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = test_dir("private-base");
+        let staging = base.join("staging");
+        let dir = ensure_staging_dir_at(&staging).unwrap();
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert!(ensure_staging_dir_at(&staging).is_ok());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_only_removes_old_regular_files_and_never_follows_symlinks() {
+        use std::os::unix::fs::symlink;
+        let dir = test_dir("cleanup");
+        let outside = test_dir("cleanup-outside");
+        let outside_file = outside.join("precious.txt");
+        fs::write(&outside_file, b"keep").unwrap();
+        symlink(&outside_file, dir.join("link")).unwrap();
+        fs::create_dir(dir.join("subdir")).unwrap();
+        let regular = dir.join("regular.png");
+        fs::write(&regular, PNG).unwrap();
+        let far_future = SystemTime::now() + STAGED_CLIPBOARD_IMAGE_MAX_AGE * 2;
+
+        cleanup_stale(&dir, far_future);
+
+        assert!(outside_file.exists());
+        assert!(dir.join("subdir").exists());
+        assert!(!regular.exists());
+        let _ = fs::remove_dir_all(dir);
+        let _ = fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn global_file_quota_refuses_new_attachments_across_message_ids() {
+        let dir = test_dir("quota-files");
+        for n in 0..MAX_STAGED_TOTAL_FILES {
+            fs::write(dir.join(format!("other-{n}.png")), PNG).unwrap();
+        }
+        let err = stage_png(&dir, "fresh", "a.png").unwrap_err();
+        assert!(matches!(err, AttachmentError::StorageQuotaExceeded));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn global_byte_quota_refuses_new_attachments() {
+        let dir = test_dir("quota-bytes");
+        // Sparse files: the quota reads logical length, no disk is consumed.
+        for n in 0..(MAX_STAGED_TOTAL_BYTES / MAX_STAGED_IMAGE_BYTES) {
+            let file = fs::File::create(dir.join(format!("big-{n}.png"))).unwrap();
+            file.set_len(MAX_STAGED_IMAGE_BYTES as u64).unwrap();
+        }
+        let err = stage_png(&dir, "fresh", "a.png").unwrap_err();
+        assert!(matches!(err, AttachmentError::StorageQuotaExceeded));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

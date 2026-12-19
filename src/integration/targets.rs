@@ -27,6 +27,7 @@ use super::env::{
 };
 use super::file_ops::{
     make_executable, remove_dir_all_if_exists, remove_file_if_exists, remove_legacy_bash_hook_file,
+    write_executable_hook,
 };
 use super::opencode_config::{
     add_cli_plugin, add_tui_plugin, remove_cli_plugin, remove_tui_plugin,
@@ -139,8 +140,7 @@ pub(super) fn install_claude_hooks(with_statusline: bool) -> io::Result<ClaudeIn
     fs::create_dir_all(&hooks_dir)?;
 
     let hook_path = hooks_dir.join(CLAUDE_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, CLAUDE_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, CLAUDE_HOOK_ASSET.as_bytes())?;
 
     let settings_path = dir.join("settings.json");
     let existing_settings = if settings_path.is_file() {
@@ -176,8 +176,7 @@ pub(crate) fn install_codex() -> io::Result<CodexInstallPaths> {
     }
 
     let hook_path = dir.join(CODEX_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, CODEX_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, CODEX_HOOK_ASSET.as_bytes())?;
 
     let hooks_path = dir.join("hooks.json");
     let mut hooks_file = if hooks_path.is_file() {
@@ -243,8 +242,7 @@ pub(crate) fn install_kimi() -> io::Result<KimiInstallPaths> {
     fs::create_dir_all(&hooks_dir)?;
 
     let hook_path = hooks_dir.join(KIMI_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, KIMI_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, KIMI_HOOK_ASSET.as_bytes())?;
 
     let config_path = dir.join("config.toml");
     let existing_config = if config_path.is_file() {
@@ -278,8 +276,7 @@ pub(crate) fn install_copilot() -> io::Result<CopilotInstallPaths> {
     fs::create_dir_all(&hooks_dir)?;
 
     let hook_path = hooks_dir.join(COPILOT_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, COPILOT_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, COPILOT_HOOK_ASSET.as_bytes())?;
 
     let settings_path = dir.join("settings.json");
     let mut settings = if settings_path.is_file() {
@@ -330,8 +327,7 @@ pub(crate) fn install_devin() -> io::Result<DevinInstallPaths> {
     }
 
     let hook_path = dir.join(DEVIN_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, DEVIN_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, DEVIN_HOOK_ASSET.as_bytes())?;
 
     let settings_path = dir.join("config.json");
     let mut settings = if settings_path.is_file() {
@@ -390,8 +386,7 @@ pub(crate) fn install_droid() -> io::Result<DroidInstallPaths> {
     fs::create_dir_all(&hooks_dir)?;
 
     let hook_path = hooks_dir.join(DROID_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, DROID_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, DROID_HOOK_ASSET.as_bytes())?;
 
     let settings_path = dir.join("settings.json");
     let mut settings = if settings_path.is_file() {
@@ -945,8 +940,7 @@ pub(crate) fn install_qodercli() -> io::Result<QodercliInstallPaths> {
     fs::create_dir_all(&hooks_dir)?;
 
     let hook_path = hooks_dir.join(QODERCLI_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, QODERCLI_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, QODERCLI_HOOK_ASSET.as_bytes())?;
 
     // Register the hook in ~/.qoder/settings.json. The schema mirrors claude
     // settings.json (per https://docs.qoder.com/zh/cli/hooks): a top-level
@@ -1010,8 +1004,7 @@ pub(crate) fn install_qwen() -> io::Result<QwenInstallPaths> {
     fs::create_dir_all(&hooks_dir)?;
 
     let hook_path = hooks_dir.join(QWEN_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, QWEN_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, QWEN_HOOK_ASSET.as_bytes())?;
 
     let settings_path = dir.join("settings.json");
     let mut settings = if settings_path.is_file() {
@@ -1262,8 +1255,7 @@ pub(crate) fn install_cursor() -> io::Result<CursorInstallPaths> {
     }
 
     let hook_path = dir.join(CURSOR_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, CURSOR_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, CURSOR_HOOK_ASSET.as_bytes())?;
 
     let hooks_path = dir.join("hooks.json");
     let mut hooks_file = if hooks_path.is_file() {
@@ -1500,8 +1492,7 @@ pub(crate) fn install_mastracode() -> io::Result<MastracodeInstallPaths> {
     fs::create_dir_all(&hook_dir)?;
 
     let hook_path = hook_dir.join(MASTRACODE_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, MASTRACODE_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, MASTRACODE_HOOK_ASSET.as_bytes())?;
 
     let hooks_path = mastracode_home.join("hooks.json");
     let mut hooks_file = if hooks_path.is_file() {
@@ -1604,8 +1595,7 @@ pub(crate) fn install_antigravity_cli() -> io::Result<AntigravityCliInstallPaths
     fs::create_dir_all(&hooks_dir)?;
 
     let hook_path = hooks_dir.join(ANTIGRAVITY_CLI_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, ANTIGRAVITY_CLI_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, ANTIGRAVITY_CLI_HOOK_ASSET.as_bytes())?;
 
     let hooks_path = dir.join("hooks.json");
     let mut hooks_file = if hooks_path.is_file() {
@@ -1754,8 +1744,7 @@ pub(crate) fn install_grok() -> io::Result<GrokInstallPaths> {
     fs::create_dir_all(&hooks_dir)?;
 
     let hook_path = hooks_dir.join(GROK_HOOK_INSTALL_NAME);
-    fs::write(&hook_path, GROK_HOOK_ASSET)?;
-    make_executable(&hook_path)?;
+    write_executable_hook(&hook_path, GROK_HOOK_ASSET.as_bytes())?;
 
     let config_path = hooks_dir.join(GROK_HOOK_CONFIG_INSTALL_NAME);
     fs::write(

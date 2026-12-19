@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 use time::OffsetDateTime;
 
+use crate::jsonl::for_each_bounded_line;
 use crate::{ClaudeTranscript, CodexRollout, Provider, UsageEvent};
 
 #[derive(Debug, Clone)]
@@ -58,16 +59,15 @@ fn scan_claude(path: &Path, cutoff: OffsetDateTime) -> io::Result<Option<Histori
     }
     let mut main = ClaudeTranscript::new();
     let mut cwd = None;
-    for line in BufReader::new(File::open(path)?).lines() {
-        let line = line?;
+    for_each_bounded_line(File::open(path)?, |line| {
         if cwd.is_none() && line.contains("\"cwd\"") {
-            cwd = serde_json::from_str::<Value>(&line)
+            cwd = serde_json::from_str::<Value>(line)
                 .ok()
                 .and_then(|value| value.get("cwd")?.as_str().map(PathBuf::from))
                 .filter(|path| path.is_absolute());
         }
-        main.ingest_line(&line);
-    }
+        main.ingest_line(line);
+    })?;
     let mut events: Vec<_> = main
         .events()
         .iter()
@@ -79,10 +79,9 @@ fn scan_claude(path: &Path, cutoff: OffsetDateTime) -> io::Result<Option<Histori
         let Ok(file) = File::open(subagent) else {
             continue;
         };
-        for line in BufReader::new(file).lines() {
-            let Ok(line) = line else { break };
-            transcript.ingest_line(&line);
-        }
+        let _ = for_each_bounded_line(file, |line| {
+            transcript.ingest_line(line);
+        });
         events.extend(
             transcript
                 .events()
@@ -107,9 +106,9 @@ fn scan_claude(path: &Path, cutoff: OffsetDateTime) -> io::Result<Option<Histori
 
 fn scan_codex(path: &Path, cutoff: OffsetDateTime) -> io::Result<Option<HistoricalSession>> {
     let mut rollout = CodexRollout::new();
-    for line in BufReader::new(File::open(path)?).lines() {
-        rollout.ingest_line(&line?);
-    }
+    for_each_bounded_line(File::open(path)?, |line| {
+        rollout.ingest_line(line);
+    })?;
     let Some(session_id) = rollout.session_id() else {
         return Ok(None);
     };

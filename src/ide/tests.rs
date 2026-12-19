@@ -6,6 +6,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::{Backend, EventLines, IdeConfig, IdeServer, MAX_BODY_BYTES};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 #[derive(Default)]
 struct FakeBackend {
@@ -118,8 +120,8 @@ fn queue_methods_require_auth_csrf_and_keep_the_ordinary_body_budget() {
     ] {
         let body = json!({"id":"q", "method":method,"params":{"queue_id":"queue-1"}}).to_string();
         assert_eq!(h.rpc(&[("Host", h.host())], &body).0, 401);
-        assert_eq!(h.rpc(&h.cookie_headers(), &body).0, 403);
-        let mut headers = h.cookie_headers();
+        assert_eq!(h.rpc(&h.cookie_headers(), &body).0, 401);
+        let mut headers = h.good_headers();
         headers.push(("X-Mercury-IDE", "1".into()));
         assert_eq!(h.rpc(&headers, &body).0, 200, "{method}");
         let huge = json!({"id":"q", "method":method,"params":{"text":"x".repeat(MAX_BODY_BYTES)}})
@@ -279,7 +281,7 @@ fn attachment_upload_has_a_specific_large_body_limit() {
     }})
     .to_string();
     assert!(body.len() > MAX_BODY_BYTES);
-    let mut headers = h.cookie_headers();
+    let mut headers = h.good_headers();
     headers.push(("X-Mercury-IDE", "1".into()));
     assert_eq!(h.rpc(&headers, &body).0, 200);
     assert_eq!(h.backend.calls.lock().unwrap().len(), 1);
@@ -319,6 +321,7 @@ fn bind_outside_loopback_is_refused() {
     for addr in ["0.0.0.0:0", "192.168.1.10:0", "[::]:0", "[::1]:0"] {
         let config = IdeConfig {
             bind: addr.parse().unwrap(),
+            ..IdeConfig::loopback(0)
         };
         let err = IdeServer::start(config, Arc::new(FakeBackend::default()))
             .err()
@@ -365,103 +368,53 @@ fn responses_have_no_cors_and_forbid_caching() {
 }
 
 #[test]
-fn pages_and_api_without_token_are_401() {
+fn public_shell_does_not_authenticate_sensitive_routes() {
+    let h = Harness::new();
+    let headers = vec![("Host", h.host())];
+    for path in ["/", "/app.js", "/lib.js", "/style.css", "/favicon.ico"] {
+        let (status, head, body) = h.request("GET", path, &headers, "");
+        assert_eq!(status, if path == "/favicon.ico" { 204 } else { 200 });
+        assert!(!head.contains("set-cookie"));
+        assert!(!body.contains(h.server.token()));
+    }
+    for headers in [headers, h.cookie_headers()] {
+        for path in ["/api/attention", "/api/events"] {
+            assert_eq!(h.request("GET", path, &headers, "").0, 401);
+        }
+        assert_eq!(h.rpc(&headers, SNAPSHOT).0, 401);
+    }
+    assert!(h.backend.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn query_token_never_authenticates_or_sets_cookie() {
     let h = Harness::new();
     let headers = vec![("Host", h.host())];
     for path in [
-        "/",
-        "/app.js",
-        "/style.css",
-        "/lib.js",
-        "/favicon.ico",
-        "/api/attention",
-        "/api/events",
+        format!("/?t={}", h.server.token()),
+        format!("/api/attention?t={}", h.server.token()),
     ] {
-        let (status, _, body) = h.request("GET", path, &headers, "");
-        assert_eq!(status, 401, "{path}");
-        assert!(!body.contains("<html"), "{path}");
+        let (status, head, body) = h.request("GET", &path, &headers, "");
+        assert_eq!(status, if path.starts_with("/?") { 200 } else { 401 });
+        assert!(!head.contains("set-cookie") || head.contains("max-age=0"));
+        assert!(!body.contains(h.server.token()));
     }
-    assert_eq!(h.rpc(&headers, SNAPSHOT).0, 401);
-    let bad = vec![("Host", "evil.example".to_string())];
-    assert_eq!(h.request("GET", "/", &bad, "").0, 403);
 }
 
 #[test]
-fn wrong_entry_token_is_401_and_sets_no_cookie() {
+fn cookie_and_csrf_header_never_authenticate_rpc() {
     let h = Harness::new();
-    let headers = vec![("Host", h.host())];
-    let (status, head, _) = h.request("GET", "/?t=nope", &headers, "");
-    assert_eq!(status, 401);
-    assert!(!head.contains("set-cookie"));
-    let longer = format!("/?t={}x", h.server.token());
-    assert_eq!(h.request("GET", &longer, &headers, "").0, 401);
-}
-
-#[test]
-fn right_entry_token_redirects_with_httponly_strict_cookie_and_no_token_in_location() {
-    let h = Harness::new();
-    let headers = vec![("Host", h.host())];
-    let path = format!("/?t={}", h.server.token());
-    let (status, head, body) = h.request("GET", &path, &headers, "");
-    assert_eq!(status, 302);
-    let line = |name: &str| {
-        head.lines()
-            .find(|l| l.starts_with(name))
-            .unwrap()
-            .to_string()
-    };
-    assert_eq!(line("location:"), "location: /");
-    let cookie = line("set-cookie:");
-    assert!(cookie.contains("httponly"), "{cookie}");
-    assert!(cookie.contains("samesite=strict"), "{cookie}");
-    assert!(cookie.contains("path=/"), "{cookie}");
-    assert!(
-        !cookie.contains("max-age") && !cookie.contains("expires"),
-        "{cookie}"
-    );
-    assert!(cookie.contains(&format!("mercury_ide={}", h.server.token().to_lowercase())));
-    assert!(!head.contains("location: /?") && !body.contains(h.server.token()));
-}
-
-#[test]
-fn cookie_serves_pages_and_get_api() {
-    let h = Harness::new();
-    let headers = h.cookie_headers();
-    let (status, head, body) = h.request("GET", "/", &headers, "");
-    assert_eq!(status, 200);
-    assert!(head.contains("text/html"));
-    assert!(body.contains("app.js"));
-    let (status, head, body) = h.request("GET", "/app.js", &headers, "");
-    assert_eq!(status, 200);
-    assert!(head.contains("javascript"));
-    assert!(body.contains("session.snapshot") || body.contains("api("));
-    assert_eq!(h.request("GET", "/style.css", &headers, "").0, 200);
-    assert_eq!(h.request("GET", "/api/events", &headers, "").0, 200);
-    let wrong = vec![
-        ("Host", h.host()),
-        ("Cookie", "mercury_ide=nope".to_string()),
-    ];
-    assert_eq!(h.request("GET", "/", &wrong, "").0, 401);
-}
-
-#[test]
-fn cookie_alone_cannot_post_rpc_but_with_custom_header_or_bearer_can() {
-    let h = Harness::new();
-    let mut headers = h.cookie_headers();
-    headers.push(("Origin", h.origin()));
-    let (status, _, _) = h.rpc(&headers, SNAPSHOT);
-    assert_eq!(status, 403);
+    for csrf in [None, Some("0"), Some("1")] {
+        let mut headers = h.cookie_headers();
+        if let Some(value) = csrf {
+            headers.push(("X-Mercury-IDE", value.to_string()));
+        }
+        assert_eq!(h.rpc(&headers, SNAPSHOT).0, 401);
+    }
     assert!(h.backend.calls.lock().unwrap().is_empty());
-
-    headers.push(("X-Mercury-IDE", "0".to_string()));
-    assert_eq!(h.rpc(&headers, SNAPSHOT).0, 403);
-    headers.pop();
-    headers.push(("X-Mercury-IDE", "1".to_string()));
+    let mut headers = h.good_headers();
+    headers.push(("Cookie", "mercury_ide=nope".to_string()));
     assert_eq!(h.rpc(&headers, SNAPSHOT).0, 200);
-
-    let mut bearer = h.good_headers();
-    bearer.push(("Cookie", "mercury_ide=nope".to_string()));
-    assert_eq!(h.rpc(&bearer, SNAPSHOT).0, 200);
 }
 
 #[test]
@@ -477,12 +430,9 @@ fn cookie_with_wrong_origin_or_host_is_403() {
 }
 
 #[test]
-fn printed_url_carries_token_in_query_not_fragment() {
+fn printed_url_carries_token_only_in_fragment() {
     let h = Harness::new();
-    assert_eq!(
-        h.server.url(),
-        format!("http://{}/?t={}", h.addr(), h.server.token())
-    );
+    assert!(h.server.url() == format!("http://{}/#t={}", h.addr(), h.server.token()));
 }
 
 #[test]
@@ -490,7 +440,7 @@ fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
     let h = Harness::new();
     let headers = h.cookie_headers();
     let mut assets = Vec::new();
-    for path in ["/", "/app.js", "/style.css", "/lib.js"] {
+    for path in ["/", "/app.js", "/style.css", "/lib.js", "/i18n.js"] {
         let (status, head, body) = h.request("GET", path, &headers, "");
         assert_eq!(status, 200, "{path}");
         assert!(
@@ -514,23 +464,38 @@ fn identity_page_keeps_csp_shows_three_states_and_loads_nothing_external() {
     let html = &assets[0];
     assert!(!html.contains("style=") && !html.contains(" onclick="));
     assert!(html.contains(r#"<script type="module" src="/app.js"></script>"#));
-    assert!(html.contains("Copiar rascunho"));
-    assert!(html.contains("ditado disponível na TUI (prefix+shift+v) nesta versão"));
+    // Textos vêm de i18n.js (inglês padrão, PT-BR opcional); o HTML só traz chaves.
+    assert!(html.contains(r#"<html lang="en""#));
+    assert!(html.contains(r#"data-i18n="btn.copy""#));
+    assert!(html.contains(r#"id="langEn""#) && html.contains(r#"id="langPt""#));
+    let i18n = &assets[4];
+    assert!(i18n.contains("Copy draft") && i18n.contains("Copiar rascunho"));
+    assert!(i18n.contains("dictation is available in the TUI (prefix+shift+v) in this version"));
+    assert!(i18n.contains("ditado disponível na TUI (prefix+shift+v) nesta versão"));
+    assert!(!i18n.contains("navigator.language"));
     assert!(html.contains(r#"id="dictate" aria-disabled="true""#));
     assert!(html.contains(r#"href="/style.css""#));
+    // Único script externo (módulo), sem inline; i18n.js entra por import.
     assert_eq!(html.matches("<script").count(), 1);
+    assert!(assets[1].contains("from './i18n.js'") && assets[3].contains("from \"./i18n.js\""));
     // Rótulos de estado: forma + palavra.
     let js = &assets[3];
-    assert!(assets[1].contains("credentials: 'same-origin'"));
+    assert!(assets[1].contains("credentials: 'omit'"));
     assert!(assets[1].contains("X-Mercury-IDE"));
     assert!(assets[1].contains("attachment.stage"));
     assert!(assets[1].contains("agent.prompt"));
+    for key in ["needs_you", "finished_unseen", "working"] {
+        assert!(js.contains(key), "{key}");
+    }
     for label in [
         "precisa de você",
         "trabalhando sozinho",
         "terminou e não visto",
+        "needs you",
+        "working on its own",
+        "finished, not seen",
     ] {
-        assert!(js.contains(label), "{label}");
+        assert!(i18n.contains(label), "{label}");
     }
     for glyph in ["×", "◐", "✓"] {
         assert!(js.contains(glyph), "{glyph}");
@@ -684,4 +649,125 @@ fn backend_failure_is_502_without_leaking_details() {
     let (status, _, body) = h.rpc(&h.good_headers(), SNAPSHOT);
     assert_eq!(status, 502);
     assert!(!body.contains("secret"));
+}
+
+#[test]
+fn slow_header_drip_is_cut_by_the_total_head_deadline() {
+    let backend = Arc::new(FakeBackend::default());
+    let mut config = IdeConfig::loopback(0);
+    config.head_deadline = Duration::from_millis(400);
+    let server = IdeServer::start(config, backend).unwrap();
+    let mut stream = TcpStream::connect(server.addr()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let started = Instant::now();
+    let mut closed = false;
+    // One byte per 100 ms never completes the head; a per-read timeout alone would wait forever.
+    for byte in b"GET / HTTP/1.1\r\nHost: x\r\nX-A: "
+        .iter()
+        .cycle()
+        .take(100)
+    {
+        if stream.write_all(&[*byte]).is_err() {
+            closed = true;
+            break;
+        }
+        let mut buf = [0u8; 256];
+        if matches!(stream.read(&mut buf), Ok(0)) {
+            closed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        if started.elapsed() > Duration::from_secs(4) {
+            break;
+        }
+    }
+    assert!(closed, "server kept the slow connection open");
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn slow_body_is_cut_by_the_body_deadline() {
+    let backend = Arc::new(FakeBackend::default());
+    let mut config = IdeConfig::loopback(0);
+    config.body_deadline = Duration::from_millis(400);
+    let server = IdeServer::start(config, backend).unwrap();
+    let host = format!("127.0.0.1:{}", server.addr().port());
+    let head = format!(
+        "POST /api/rpc HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {}\r\nContent-Length: 100\r\n\r\n",
+        server.token()
+    );
+    let mut stream = TcpStream::connect(server.addr()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    let started = Instant::now();
+    let mut closed = false;
+    for _ in 0..40 {
+        if stream.write_all(b"x").is_err() {
+            closed = true;
+            break;
+        }
+        let mut buf = [0u8; 256];
+        if matches!(stream.read(&mut buf), Ok(n) if n > 0) {
+            closed = true; // 4xx written before closing
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(closed, "server kept the slow body open");
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+struct IdleBackend;
+
+impl Backend for IdleBackend {
+    fn call(&self, request: Value) -> std::io::Result<Value> {
+        Ok(json!({"id": request["id"], "result": {"type": "fake"}}))
+    }
+
+    /// Never produces an event; yields an idle tick like the socket backend does.
+    fn subscribe(&self, _subscriptions: Value) -> std::io::Result<EventLines> {
+        let ticks = std::iter::from_fn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            Some(Err(std::io::ErrorKind::TimedOut.into()))
+        });
+        Ok(Box::new(ticks))
+    }
+}
+
+#[test]
+fn idle_sse_releases_its_slot_after_the_client_disconnects() {
+    let server = IdeServer::start(IdeConfig::loopback(0), Arc::new(IdleBackend)).unwrap();
+    let host = format!("127.0.0.1:{}", server.addr().port());
+    let request = format!(
+        "GET /api/events HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {}\r\n\r\n",
+        server.token()
+    );
+    let mut stream = TcpStream::connect(server.addr()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut buf = [0u8; 512];
+    let mut received = String::new();
+    // Idle ticks must become SSE keepalive comments, not end the stream.
+    while !received.contains(": keepalive") {
+        let count = stream.read(&mut buf).unwrap();
+        assert!(count > 0, "stream ended instead of staying open");
+        received.push_str(&String::from_utf8_lossy(&buf[..count]));
+    }
+    assert!(received.contains("text/event-stream"));
+    assert_eq!(server.shared.connections.load(Ordering::SeqCst), 1);
+    drop(stream);
+    let started = Instant::now();
+    while server.shared.connections.load(Ordering::SeqCst) != 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "SSE slot was never released"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

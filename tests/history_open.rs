@@ -490,7 +490,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tok
     let binary = fixture.root.join("bin/codex");
     fs::write(&binary, script).unwrap();
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
-    let config=format!("onboarding=false\n[terminal]\ndefault_shell='/bin/sh'\nshell_mode='non_login'\n[knowledge]\nenabled=true\nvault={}\nallow_external=true\nallowed_providers=['codex']\n[knowledge.executables]\ncodex={}\n",json!(vault.to_string_lossy()),json!(binary.to_string_lossy()));
+    let config=format!("onboarding=false\n[ui]\nlanguage='pt-BR'\n[terminal]\ndefault_shell='/bin/sh'\nshell_mode='non_login'\n[knowledge]\nenabled=true\nvault={}\nallow_external=true\nallowed_providers=['codex']\n[knowledge.executables]\ncodex={}\n",json!(vault.to_string_lossy()),json!(binary.to_string_lossy()));
     fs::write(fixture.root.join("config.toml"), config).unwrap();
     let reload = request(
         &fixture.socket(),

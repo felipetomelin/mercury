@@ -5,6 +5,7 @@ use std::io;
 use crate::api::schema::{
     EmptyParams, LearnChangeTarget, LearnListParams, LearnUndoDateParams, Method, Request,
 };
+use crate::i18n::Msg;
 
 pub(super) fn run_learn_command(args: &[String]) -> io::Result<i32> {
     let [command, options @ ..] = args else {
@@ -15,6 +16,19 @@ pub(super) fn run_learn_command(args: &[String]) -> io::Result<i32> {
         "status" => status(options),
         "show" => target_command("show", options),
         "diff" => target_command("diff", options),
+        "review" => {
+            if super::target::is_remote() {
+                return Err(io::Error::other(
+                    "Learn proposal review requires the local data home",
+                ));
+            }
+            let [id] = options else {
+                return Ok(usage());
+            };
+            let diff = local_review_diff(&crate::session::data_dir().join("learn"), id)?;
+            print!("{diff}");
+            Ok(0)
+        }
         "undo" if options.first().is_some_and(|arg| arg == "--date") => undo_date(options),
         "undo" => target_command("undo", options),
         _ => Ok(usage()),
@@ -89,6 +103,7 @@ fn undo_date(options: &[String]) -> io::Result<i32> {
     let Some(outcomes) = response["result"]["outcomes"].as_array() else {
         return super::print_response(&response);
     };
+    let lang = crate::i18n::configured_language();
     let remaining_count = response["result"]["remaining_count"]
         .as_u64()
         .unwrap_or_default();
@@ -111,10 +126,13 @@ fn undo_date(options: &[String]) -> io::Result<i32> {
             );
         }
         if outcomes.is_empty() {
-            println!("Nenhuma alteração Learn encontrada nesta data");
+            println!("{}", Msg::LearnNoChangesDate.text(lang));
         }
         if response["result"]["interrupted"].as_bool() == Some(true) {
-            eprintln!("Undo interrompido; {remaining_count} item(ns) não tentados. Confira o ledger antes de tentar novamente");
+            eprintln!(
+                "{}",
+                Msg::LearnUndoInterrupted.fmt(lang, &[&remaining_count])
+            );
         }
     }
     Ok(if failed { 1 } else { 0 })
@@ -148,7 +166,10 @@ fn list(options: &[String]) -> io::Result<i32> {
         return super::print_response(&response);
     };
     if changes.is_empty() {
-        println!("Nenhuma alteração Learn encontrada");
+        println!(
+            "{}",
+            Msg::LearnNoChanges.text(crate::i18n::configured_language())
+        );
     }
     for change in changes {
         let id = change["id"].as_str().unwrap_or("?");
@@ -273,14 +294,113 @@ fn parse_list_options(args: &[String]) -> Option<(usize, bool)> {
     Some((limit, json))
 }
 
+fn local_review_diff(root: &std::path::Path, id: &str) -> io::Result<String> {
+    use mercury_learn::storage::{ChangeStatus, Storage};
+    let unavailable = || io::Error::other("Learn proposal or verified snapshots unavailable");
+    if !root.join("ledger.sqlite").is_file() {
+        return Err(unavailable());
+    }
+    let storage = Storage::open(root).map_err(|_| unavailable())?;
+    let record = storage
+        .get(id)
+        .map_err(|_| unavailable())?
+        .ok_or_else(unavailable)?;
+    if record.status != ChangeStatus::Proposed {
+        return Err(io::Error::other("Learn item is not a pending proposal"));
+    }
+    let before = storage.read_backup(&record).map_err(|_| unavailable())?;
+    let after = storage
+        .read_after_snapshot(&record)
+        .map_err(|_| unavailable())?;
+    let before = std::str::from_utf8(&before).map_err(|_| unavailable())?;
+    let after = std::str::from_utf8(&after).map_err(|_| unavailable())?;
+    // Full replacement diff, not the redacted API summary. Escape every control
+    // and non-ASCII character so proposed terminal commands cannot hide changes.
+    let mut diff = format!(
+        "UNTRUSTED PROPOSAL — review only, NOT approved or applied\n{}\ntarget: {}\npath: {}\n--- before {}\n+++ proposed {}\n",
+        record.id, record.target_id.escape_default(), record.target_path.to_string_lossy().escape_default(), record.before_hash, record.after_hash
+    );
+    for (prefix, text) in [('-', before), ('+', after)] {
+        for line in text.split_inclusive('\n') {
+            diff.push(prefix);
+            diff.push_str(&line.escape_default().to_string());
+            diff.push('\n');
+        }
+    }
+    diff.push_str(
+        "No approval endpoint exists; the trusted human-input contract is pending (ADR 0008).\n",
+    );
+    Ok(diff)
+}
+
 fn usage() -> i32 {
-    eprintln!("usage: mercury learn list [--limit 1..100] [--json]\n       mercury learn status [--json]\n       mercury learn show CHANGE_ID [--json]\n       mercury learn diff CHANGE_ID [--json]\n       mercury learn undo CHANGE_ID [--json]\n       mercury learn undo --date YYYY-MM-DD [--json]");
+    eprintln!("usage: mercury learn list [--limit 1..100] [--json]\n       mercury learn status [--json]\n       mercury learn show CHANGE_ID [--json]\n       mercury learn diff CHANGE_ID [--json]\n       mercury learn review CHANGE_ID (local full diff; read-only)\n       mercury learn undo CHANGE_ID [--json]\n       mercury learn undo --date YYYY-MM-DD [--json]");
     2
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_review_shows_exact_escaped_proposal_without_writing_or_approving() {
+        use mercury_learn::policy::{Policy, Proposal, TargetKind, TargetPolicy};
+        use mercury_learn::storage::{ChangeStatus, Storage};
+        use mercury_learn::Changes;
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "learn-local-review-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let target = root.join("AGENTS.md");
+        std::fs::write(&target, "before\n").unwrap();
+        let policy = Policy::new(vec![TargetPolicy {
+            id: "rules".into(),
+            path: target.clone(),
+            kind: TargetKind::Instructions,
+            max_bytes: 4096,
+        }])
+        .unwrap();
+        let ledger = root.join("learn");
+        let mut changes = Changes::new(Storage::open(&ledger).unwrap());
+        let record = changes
+            .apply(
+                &policy,
+                true,
+                Proposal {
+                    target_id: "rules".into(),
+                    content: "after\u{1b}[2J\n".into(),
+                    reason: "test".into(),
+                    source: "test".into(),
+                },
+                &mercury_learn::storage::hash(b"before\n"),
+            )
+            .unwrap();
+        let diff = local_review_diff(&ledger, &record.id).unwrap();
+        assert!(diff.contains("-before\\n\n"));
+        assert!(diff.contains("+after\\u{1b}[2J\\n\n"));
+        assert!(!diff.contains('\u{1b}'));
+        assert!(diff.contains(&record.before_hash));
+        assert!(diff.contains(&record.after_hash));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "before\n");
+        assert_eq!(
+            changes.storage().get(&record.id).unwrap().unwrap().status,
+            ChangeStatus::Proposed
+        );
+        std::fs::write(
+            ledger
+                .join("snapshots")
+                .join(format!("{}.after", record.id)),
+            "tampered",
+        )
+        .unwrap();
+        assert!(local_review_diff(&ledger, &record.id).is_err());
+        drop(changes);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn list_options_enforce_server_limit_and_reject_ambiguity() {

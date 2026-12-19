@@ -308,7 +308,13 @@ fn cron_created_in_client_wizard_is_persisted_and_listed() {
     let runtime_dir = base.join("runtime");
     let api_socket = runtime_dir.join("mercury.sock");
     let client_socket = runtime_dir.join("mercury-client.sock");
-    let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let server = spawn_server_with_config(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &client_socket,
+        "onboarding = false\n[ui]\nlanguage = 'pt-BR'\n",
+    );
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
     let client = spawn_client_shell_process(&config_home, &runtime_dir, &api_socket);
@@ -408,7 +414,7 @@ fn learn_tab_inspects_and_undoes_real_ledger_item_over_client_pty() {
     let policy = Policy::new(vec![TargetPolicy {
         id: "instructions".into(),
         path: target.clone(),
-        kind: TargetKind::Instructions,
+        kind: TargetKind::Memory,
         max_bytes: 1024,
     }])
     .unwrap();
@@ -427,7 +433,13 @@ fn learn_tab_inspects_and_undoes_real_ledger_item_over_client_pty() {
         )
         .unwrap();
 
-    let server = spawn_server(&config_home, &runtime_dir, &api_socket, &client_socket);
+    let server = spawn_server_with_config(
+        &config_home,
+        &runtime_dir,
+        &api_socket,
+        &client_socket,
+        "onboarding = false\n[ui]\nlanguage = 'pt-BR'\n",
+    );
     wait_for_socket(&api_socket, Duration::from_secs(10));
     wait_for_socket(&client_socket, Duration::from_secs(10));
     let client = spawn_client_shell_process(&config_home, &runtime_dir, &api_socket);
@@ -547,7 +559,7 @@ fn headless_cron_usage_reaches_learn_metrics_tab_over_client_pty() {
     let isolated_data = base.join("data");
     let isolated_data = isolated_data.to_str().unwrap();
     let config = format!(
-        "onboarding = false\n[learn]\nenabled = true\nweekly = false\n[[learn.target]]\nid = 'instructions'\npath = '{}'\nkind = 'instructions'\nmax_bytes = 1024\n",
+        "onboarding = false\n[ui]\nlanguage = 'pt-BR'\n[learn]\nenabled = true\nweekly = false\n[[learn.target]]\nid = 'instructions'\npath = '{}'\nkind = 'instructions'\nmax_bytes = 1024\n",
         target.display()
     );
     let server = spawn_server_with_config_and_env(
@@ -895,7 +907,7 @@ fn claude_statusline_updates_pane_context_and_usage_warning_over_client_pty() {
         &runtime_dir,
         &api_socket,
         &client_socket,
-        "onboarding = false\n[terminal]\ndefault_shell = '/bin/sh'\nshell_mode = 'non_login'\n[usage]\ncompact_at = 80\n[[usage.budget]]\nname = 'claude'\nscope = { provider = 'claude' }\nwindow = { kind = 'rolling', hours = 1 }\nlimit = { tokens = 1000 }\nwarn_at = [50]\n",
+        "onboarding = false\n[ui]\nlanguage = 'pt-BR'\n[terminal]\ndefault_shell = '/bin/sh'\nshell_mode = 'non_login'\n[usage]\ncompact_at = 80\n[[usage.budget]]\nname = 'claude'\nscope = { provider = 'claude' }\nwindow = { kind = 'rolling', hours = 1 }\nlimit = { tokens = 1000 }\nwarn_at = [50]\n",
         &[("PATH", &server_path), ("CLAUDE_CONFIG_DIR", claude_home_str)],
     );
     wait_for_socket(&api_socket, Duration::from_secs(10));

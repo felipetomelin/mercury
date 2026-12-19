@@ -78,4 +78,16 @@ Generated notes retain proposed status and cannot impersonate human validation.
 The user's false settings remain kill-switches. This supersedes default-off
 statements in historical feature reports, without relaxing the writer policy.
 
-**Version**: 1.2.0 | **Recorded**: 2026-10-06 | **Amended**: 2026-11-05
+## Learn human diff approval — D03
+
+User decision on 2026-12-17 (security-audit conversation): generated changes to
+Instructions/Skill are proposals and require human approval of the exact diff
+before writing the target. An explicit exact target does not itself approve the
+content. This supersedes only automatic application to those target kinds in
+principle III and the 2026-11-05 decision above, without rewriting their history.
+Managed memory remains enabled and reversible, with generated knowledge marked
+proposed. Approval must not be accepted through an untrusted agent/general API.
+Until a trusted human-input channel exists, persist/review proposals and fail
+closed on application. Contract and E01 dependency: `docs/adr/0008-learn-human-diff-approval.md`.
+
+**Version**: 1.3.0 | **Recorded**: 2026-10-06 | **Amended**: 2026-12-17

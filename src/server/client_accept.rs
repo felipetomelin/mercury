@@ -1,12 +1,18 @@
 use std::io;
-use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc};
+use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc, LazyLock};
 
 use interprocess::local_socket::traits::{Listener as _, Stream as _};
 use tokio::sync::mpsc;
 use tracing::{debug, error, warn};
 
-use crate::ipc::LocalListener;
+use crate::ipc::{ConnectionGate, LocalListener};
 use crate::server::client_transport::{self, ServerEvent};
+
+/// Clientes finos simultâneos (handshake + sessão); cada um usa duas threads.
+const MAX_CLIENT_CONNECTIONS: usize = 64;
+
+pub(crate) static CLIENT_GATE: LazyLock<ConnectionGate> =
+    LazyLock::new(|| ConnectionGate::new(MAX_CLIENT_CONNECTIONS));
 
 /// Accepts pending thin-client connections and starts their handshake readers.
 pub(crate) fn accept_pending_client_connections(
@@ -31,7 +37,7 @@ pub(crate) fn accept_pending_client_connections(
 
                 let should_quit = should_quit.clone();
                 let server_event_tx = server_event_tx.clone();
-                std::thread::spawn(move || {
+                let spawned = CLIENT_GATE.spawn("client-conn", move || {
                     if let Err(err) = client_transport::handle_client_handshake(
                         stream,
                         client_id,
@@ -41,6 +47,9 @@ pub(crate) fn accept_pending_client_connections(
                         debug!(client_id, err = %err, "client handshake failed");
                     }
                 });
+                if !spawned {
+                    warn!(client_id, "client refused: connection budget exhausted");
+                }
             }
             Err(ref err) if err.kind() == io::ErrorKind::WouldBlock => break,
             Err(err) => {

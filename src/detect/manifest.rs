@@ -125,6 +125,7 @@ struct LoadedManifest {
     manifest: AgentManifest,
     // Keep Regex search caches warm across manifest loads and pane polling.
     compiled_rules: Arc<[CompiledRule]>,
+    remote_expires: Option<u64>,
     source: ManifestSource,
     warning: Option<String>,
     cached_remote_version: Option<String>,
@@ -578,6 +579,26 @@ fn fallback_explain(
 }
 
 fn load_manifest(agent: Agent) -> Option<LoadedManifest> {
+    let loaded = load_cached_manifest(agent);
+    if loaded
+        .as_ref()
+        .and_then(|loaded| loaded.remote_expires)
+        .is_some_and(|expires| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|now| now.as_secs() >= expires)
+                .unwrap_or(true)
+        })
+    {
+        // Only the deadline comparison is on the poll path. Verify/compile once
+        // at the expiration boundary, then cache the bundled fallback normally.
+        reload_manifests_for_agents(&[agent]);
+        return load_cached_manifest(agent);
+    }
+    loaded
+}
+
+fn load_cached_manifest(agent: Agent) -> Option<LoadedManifest> {
     let lock = manifest_cache();
     let guard = match lock.read() {
         Ok(guard) => guard,
@@ -700,6 +721,7 @@ fn loaded_manifest(
     Ok(LoadedManifest {
         manifest,
         compiled_rules,
+        remote_expires: None,
         source,
         warning,
         cached_remote_version,
@@ -750,12 +772,13 @@ fn read_remote_manifest(agent: Agent, bundled: &AgentManifest) -> Option<LoadedM
     if !path.exists() {
         return None;
     }
-    match std::fs::read_to_string(&path)
-        .map_err(|err| err.to_string())
-        .and_then(|content| {
-            parse_remote_manifest_for_agent(agent, &content).map(|parsed| parsed.manifest)
-        }) {
-        Ok(manifest) => {
+    match super::manifest_update::signing::authenticated_manifest(agent).and_then(
+        |(content, expires)| {
+            parse_remote_manifest_for_agent(agent, &content)
+                .map(|parsed| (parsed.manifest, expires))
+        },
+    ) {
+        Ok((manifest, expires)) => {
             let version = manifest
                 .version
                 .as_ref()
@@ -787,7 +810,10 @@ fn read_remote_manifest(agent: Agent, bundled: &AgentManifest) -> Option<LoadedM
                 None,
                 false,
             ) {
-                Ok(loaded) => Some(loaded),
+                Ok(mut loaded) => {
+                    loaded.remote_expires = Some(expires);
+                    Some(loaded)
+                }
                 Err(err) => Some(bundled_loaded_manifest(
                     agent,
                     bundled.clone(),

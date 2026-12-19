@@ -72,6 +72,7 @@ fn write_remote_codex(content: &str) {
     let path = crate::detect::manifest_update::remote_manifest_path(Agent::Codex);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
+    crate::detect::manifest_update::signing::write_test_proof(Agent::Codex, content);
     reload_manifests();
 }
 
@@ -79,6 +80,7 @@ fn write_remote_codex_without_reload(content: &str) {
     let path = crate::detect::manifest_update::remote_manifest_path(Agent::Codex);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
+    crate::detect::manifest_update::signing::write_test_proof(Agent::Codex, content);
 }
 
 fn write_local_codex(content: &str) {
@@ -86,6 +88,51 @@ fn write_local_codex(content: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
     reload_manifests();
+}
+
+#[test]
+fn remote_rules_expire_without_a_restart_or_expensive_poll_verification() {
+    with_manifest_dirs("remote-expiration", || {
+        let content = remote_manifest("9999.1.1.1", "blocked", "expiring-marker");
+        write_remote_codex_without_reload(&content);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        crate::detect::manifest_update::signing::write_test_proof_issued(
+            Agent::Codex,
+            &content,
+            now - 3595,
+        );
+        reload_manifests();
+        assert!(matches!(
+            explain(Agent::Codex, "expiring-marker").source,
+            Some(ManifestSource::Remote { .. })
+        ));
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        assert!(matches!(
+            explain(Agent::Codex, "expiring-marker").source,
+            Some(ManifestSource::Bundled)
+        ));
+    });
+}
+
+#[test]
+fn unsigned_remote_cache_is_not_activated() {
+    with_manifest_dirs("unsigned-cache", || {
+        let path = crate::detect::manifest_update::remote_manifest_path(Agent::Codex);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            remote_manifest("9999.1.1.1", "blocked", "unsigned-marker"),
+        )
+        .unwrap();
+        reload_manifests();
+        assert!(matches!(
+            explain(Agent::Codex, "unsigned-marker").source,
+            Some(ManifestSource::Bundled)
+        ));
+    });
 }
 
 #[test]

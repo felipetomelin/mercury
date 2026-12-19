@@ -11,6 +11,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::render::put_text as render_text;
 use super::*;
+use crate::i18n::Msg;
 
 fn put_text(buffer: &mut Buffer, x: u16, y: u16, width: u16, text: &str, style: Style) {
     let visible = crate::ui::truncate_end(text, width as usize);
@@ -29,14 +30,16 @@ pub(super) fn render_learn_view(
         return;
     }
     let palette = &config.palette;
+    let lang = config.language;
     Clear.render(area, buffer);
     buffer.set_style(area, Style::default().fg(palette.text).bg(palette.panel_bg));
     let title = match state.status.as_ref().and_then(|s| s.runtime.as_ref()) {
-        Some(runtime) if !runtime.enabled => "Learn · pausado",
-        Some(runtime) if !runtime.external_allowed => "Learn · modelos aguardam autorização",
-        Some(runtime) if !runtime.worker_running => "Learn · revisor indisponível",
-        _ => "Learn · alterações automáticas",
-    };
+        Some(runtime) if !runtime.enabled => Msg::LearnTitlePaused,
+        Some(runtime) if !runtime.external_allowed => Msg::LearnTitleAwaitingAuth,
+        Some(runtime) if !runtime.worker_running => Msg::LearnTitleReviewerDown,
+        _ => Msg::LearnTitleActive,
+    }
+    .text(lang);
     put_text(
         buffer,
         area.x.saturating_add(1),
@@ -52,30 +55,34 @@ pub(super) fn render_learn_view(
         return;
     }
     let status = match &state.status {
-        _ if state.load_error => "Learn indisponível · verifique/reinicie servidor".to_owned(),
+        _ if state.load_error => Msg::LearnUnavailable.text(lang).to_owned(),
         Some(status) if status.ledger_present => {
-            let full = format!(
-                "aplicadas {}  conflitos {}  falhas {}  revertidas {}  gatilhos {}",
-                status.changes.applied,
-                status.changes.conflict,
-                status.changes.failed,
-                status.changes.undone,
-                status.triggers.succeeded,
+            let full = Msg::LearnStatusFull.fmt(
+                lang,
+                &[
+                    &status.changes.applied,
+                    &status.changes.conflict,
+                    &status.changes.failed,
+                    &status.changes.undone,
+                    &status.triggers.succeeded,
+                ],
             );
             if UnicodeWidthStr::width(full.as_str()) <= area.width.saturating_sub(1) as usize {
                 full
             } else {
-                format!(
-                    "aplicadas {}  conflitos {}  falhas {}  undo {}",
-                    status.changes.applied,
-                    status.changes.conflict,
-                    status.changes.failed,
-                    status.changes.undone,
+                Msg::LearnStatusShort.fmt(
+                    lang,
+                    &[
+                        &status.changes.applied,
+                        &status.changes.conflict,
+                        &status.changes.failed,
+                        &status.changes.undone,
+                    ],
                 )
             }
         }
-        Some(_) => "ledger vazio".to_owned(),
-        None => "status carregando…".to_owned(),
+        Some(_) => Msg::LearnLedgerEmpty.text(lang).to_owned(),
+        None => Msg::LearnStatusLoading.text(lang).to_owned(),
     };
     put_text(
         buffer,
@@ -94,20 +101,27 @@ pub(super) fn render_learn_view(
     if area.height < 3 {
         return;
     }
+    let pending_proposal = state.page == LearnPage::Detail
+        && state
+            .changes
+            .get(state.selected)
+            .is_some_and(|change| change.status == "proposed");
     let hint = match state.page {
-        LearnPage::List => {
-            "↑↓ selecionar  Enter detalhe  t gatilhos  m métricas  r atualizar  q sair"
-        }
-        LearnPage::Detail => "u duas vezes para reverter  r atualizar  Esc voltar  q sair",
-        LearnPage::Triggers => "↑↓ gatilhos  t/Esc alterações  r atualizar  q sair",
-        LearnPage::Metrics => "↑↓ amostras  m/Esc alterações  r atualizar  q sair",
-    };
+        LearnPage::Detail if pending_proposal => Msg::LearnHintProposal,
+        LearnPage::List => Msg::LearnHintList,
+        LearnPage::Detail => Msg::LearnHintDetail,
+        LearnPage::Triggers => Msg::LearnHintTriggers,
+        LearnPage::Metrics => Msg::LearnHintMetrics,
+    }
+    .text(lang);
     let compact_hint = match state.page {
-        LearnPage::List => "Enter detalhe  t gatilhos  m métricas  q sair",
-        LearnPage::Detail => "u duas vezes para reverter  Esc voltar",
-        LearnPage::Triggers => "↑↓ gatilhos  Esc alterações  q sair",
-        LearnPage::Metrics => "↑↓ amostras  Esc alterações  q sair",
-    };
+        LearnPage::Detail if pending_proposal => Msg::LearnCompactProposal,
+        LearnPage::List => Msg::LearnCompactList,
+        LearnPage::Detail => Msg::LearnCompactDetail,
+        LearnPage::Triggers => Msg::LearnCompactTriggers,
+        LearnPage::Metrics => Msg::LearnCompactMetrics,
+    }
+    .text(lang);
     put_text(
         buffer,
         area.x.saturating_add(1),
@@ -144,18 +158,21 @@ fn render_metrics(
     state: &mut LearnViewState,
 ) {
     let palette = &config.palette;
+    let lang = config.language;
     let comparison_heading = state
         .status
         .as_ref()
         .and_then(|status| status.recent_metrics.get(state.selected_metric))
         .and_then(|metric| metric.comparison.as_ref())
         .map(|comparison| {
-            format!(
-                "Antes/depois descritivo · {}→{} runs · tokens médios {}→{}",
-                comparison.baseline_runs,
-                comparison.after_runs,
-                comparison.baseline_average_tokens,
-                comparison.after_average_tokens
+            Msg::LearnMetricsComparison.fmt(
+                lang,
+                &[
+                    &comparison.baseline_runs,
+                    &comparison.after_runs,
+                    &comparison.baseline_average_tokens,
+                    &comparison.after_average_tokens,
+                ],
             )
         });
     put_text(
@@ -164,9 +181,9 @@ fn render_metrics(
         body.y,
         body.width.saturating_sub(1),
         comparison_heading.as_deref().unwrap_or(if body.width < 70 {
-            "Métricas · dados insuficientes para comparar"
+            Msg::LearnMetricsShort.text(lang)
         } else {
-            "Amostras observadas · dados insuficientes para comparar antes/depois"
+            Msg::LearnMetricsLong.text(lang)
         }),
         Style::default().fg(palette.overlay0).bg(palette.panel_bg),
     );
@@ -179,7 +196,7 @@ fn render_metrics(
                 body.x.saturating_add(1),
                 body.y + 1,
                 body.width.saturating_sub(1),
-                "Nenhuma amostra observada",
+                Msg::LearnNoSamples.text(lang),
                 Style::default().fg(palette.overlay0).bg(palette.panel_bg),
             );
         }
@@ -193,7 +210,7 @@ fn render_metrics(
                 body.x.saturating_add(1),
                 body.y + 1,
                 body.width.saturating_sub(1),
-                "Aumente a altura para ver as amostras",
+                Msg::LearnIncreaseHeight.text(lang),
                 Style::default().fg(palette.overlay0).bg(palette.panel_bg),
             );
         }
@@ -229,7 +246,7 @@ fn render_metrics(
                     instant.minute()
                 )
             })
-            .unwrap_or_else(|_| "data inválida".into());
+            .unwrap_or_else(|_| Msg::LearnInvalidDate.text(lang).into());
         let task = metric
             .task_key
             .strip_prefix("cron:")
@@ -241,8 +258,8 @@ fn render_metrics(
         );
         let outcome = match metric.outcome.as_deref() {
             Some("succeeded") => "ok",
-            Some("failed") => "falha",
-            _ => "desconhecido",
+            Some("failed") => Msg::LearnOutcomeFailed.text(lang),
+            _ => Msg::LearnOutcomeUnknown.text(lang),
         };
         let identity = format!("{observed_at}  {}  {short_task}", metric.provider);
         put_text(
@@ -276,6 +293,7 @@ fn render_list(
     hits: &mut ShellHitMap,
 ) {
     let palette = &config.palette;
+    let lang = config.language;
     if state.changes.is_empty() {
         put_text(
             buffer,
@@ -283,11 +301,11 @@ fn render_list(
             body.y,
             body.width.saturating_sub(1),
             if state.load_error {
-                "Learn indisponível · verifique/reinicie servidor"
+                Msg::LearnUnavailable.text(lang)
             } else if state.loading {
-                "Carregando alterações…"
+                Msg::LearnLoadingChanges.text(lang)
             } else {
-                "Nenhuma alteração Learn encontrada"
+                Msg::LearnNoChanges.text(lang)
             },
             Style::default().fg(palette.overlay0).bg(palette.panel_bg),
         );
@@ -348,34 +366,41 @@ fn render_detail(
     state: &LearnViewState,
 ) {
     let palette = &config.palette;
+    let lang = config.language;
     let Some(change) = state.changes.get(state.selected) else {
         return;
     };
     let mut lines = vec![
         format!("ID: {}", change.id),
-        format!("Alvo: {}", change.target_id),
-        format!("Estado: {}", change.status),
-        format!("Criada em (ms UTC): {}", change.created_at_ms),
+        Msg::LearnDetailTarget.fmt(lang, &[&change.target_id]),
+        Msg::LearnDetailState.fmt(lang, &[&change.status]),
+        Msg::LearnDetailCreated.fmt(lang, &[&change.created_at_ms]),
     ];
+    if change.status == "proposed" {
+        lines.push(Msg::LearnPendingProposal.text(lang).to_owned());
+    }
     if state.confirm_undo_id.as_deref() == Some(change.id.as_str()) {
-        lines.push("Confirmar undo: pressione u novamente; Esc cancela".to_owned());
+        lines.push(Msg::LearnConfirmUndo.text(lang).to_owned());
     }
     if let Some(detail) = state
         .detail
         .as_ref()
         .filter(|detail| detail.change.id == change.id)
     {
-        lines.push(format!("Hash anterior: {}", detail.before_hash));
-        lines.push(format!("Hash posterior: {}", detail.after_hash));
-        lines.push("Motivo: [redigido]".to_owned());
-        lines.push(format!(
-            "Backup privado: {}",
-            match detail.backup_available {
-                Some(true) => "verificado",
-                Some(false) => "indisponível",
-                None => "não informado",
-            }
-        ));
+        lines.push(Msg::LearnHashBefore.fmt(lang, &[&detail.before_hash]));
+        lines.push(Msg::LearnHashAfter.fmt(lang, &[&detail.after_hash]));
+        lines.push(Msg::LearnReasonRedacted.text(lang).to_owned());
+        lines.push(
+            Msg::LearnBackup.fmt(
+                lang,
+                &[&match detail.backup_available {
+                    Some(true) => Msg::LearnBackupVerified,
+                    Some(false) => Msg::LearnBackupUnavailable,
+                    None => Msg::NotReported,
+                }
+                .text(lang)],
+            ),
+        );
     }
     match state
         .diff
@@ -384,18 +409,20 @@ fn render_detail(
     {
         Some(diff) => match &diff.summary {
             Some(summary) => {
-                lines.push(format!(
-                    "Diff: -{} +{} linhas; prefixo {} / sufixo {} iguais",
-                    summary.removed_lines,
-                    summary.added_lines,
-                    summary.unchanged_prefix_lines,
-                    summary.unchanged_suffix_lines,
+                lines.push(Msg::LearnDiffSummary.fmt(
+                    lang,
+                    &[
+                        &summary.removed_lines,
+                        &summary.added_lines,
+                        &summary.unchanged_prefix_lines,
+                        &summary.unchanged_suffix_lines,
+                    ],
                 ));
-                lines.push("Conteúdo do diff: [redigido]".to_owned());
+                lines.push(Msg::LearnDiffRedacted.text(lang).to_owned());
             }
-            None => lines.push("Diff indisponível: snapshot posterior ausente".to_owned()),
+            None => lines.push(Msg::LearnDiffUnavailable.text(lang).to_owned()),
         },
-        None => lines.push("Diff: carregando…".to_owned()),
+        None => lines.push(Msg::LearnDiffLoading.text(lang).to_owned()),
     }
     for (offset, line) in lines.iter().take(body.height as usize).enumerate() {
         put_text(
@@ -416,13 +443,14 @@ fn render_triggers(
     state: &mut LearnViewState,
 ) {
     let palette = &config.palette;
+    let lang = config.language;
     let Some(status) = &state.status else {
         put_text(
             buffer,
             body.x.saturating_add(1),
             body.y,
             body.width.saturating_sub(1),
-            "Carregando gatilhos…",
+            Msg::LearnTriggersLoading.text(lang),
             Style::default().fg(palette.overlay0).bg(palette.panel_bg),
         );
         return;
@@ -434,7 +462,7 @@ fn render_triggers(
             body.x.saturating_add(1),
             body.y,
             body.width.saturating_sub(1),
-            "Nenhum gatilho Learn recente",
+            Msg::LearnNoTriggers.text(lang),
             Style::default().fg(palette.overlay0).bg(palette.panel_bg),
         );
         return;
@@ -477,9 +505,10 @@ fn render_triggers(
             trigger.fingerprint,
             trigger.status,
             trigger.created_at_ms,
-            trigger
-                .finished_at_ms
-                .map_or_else(|| "pendente".to_owned(), |value| value.to_string()),
+            trigger.finished_at_ms.map_or_else(
+                || Msg::LearnPending.text(lang).to_owned(),
+                |value| value.to_string()
+            ),
         );
         put_text(
             buffer,
@@ -647,9 +676,7 @@ impl ClientShellState {
                     return;
                 };
                 if !matches!(change.status.as_str(), "applied" | "conflict") {
-                    self.set_endpoint_error(
-                        "Learn · alteração não pode ser revertida neste estado",
-                    );
+                    self.set_endpoint_error(Msg::LearnCannotUndo.text(self.config.language));
                 } else if self.learn_view.confirm_undo_id.as_deref() == Some(change.id.as_str()) {
                     let change_id = change.id.clone();
                     self.learn_view.confirm_undo_id = None;

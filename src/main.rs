@@ -26,6 +26,7 @@ mod detect;
 mod events;
 use ghostty_vt as ghostty;
 mod handoff_runtime;
+mod i18n;
 mod ide;
 mod input;
 mod integration;
@@ -45,6 +46,7 @@ mod platform;
 mod plugin_command;
 mod plugin_paths;
 mod popup_size;
+mod private_storage;
 mod product_announcements;
 mod protocol;
 mod pty;
@@ -274,6 +276,9 @@ const DEFAULT_CONFIG: &str = r##"# mercury configuration
 # directory = "~/.mercury/worktrees"
 
 [ui]
+# Interface language for the TUI and CLI texts: "en" (default) or "pt-BR".
+# language = "en"
+
 # Sidebar width (auto-scaled based on workspace names, this sets the default)
 # sidebar_width = 26
 
@@ -694,6 +699,10 @@ fn main() -> io::Result<()> {
             (
                 "mercury server reload-config",
                 "Reload config.toml in the running server",
+            ),
+            (
+                "mercury config language",
+                "Print the interface language (en or pt-BR)",
             ),
             (
                 "mercury config reset-keys",

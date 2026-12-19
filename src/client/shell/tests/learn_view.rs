@@ -6,7 +6,7 @@ use crate::api::schema::{
 };
 
 fn prepared() -> ClientShellState {
-    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let mut state = ClientShellState::new(pt_config());
     state.set_endpoint_methods(Some(
         crate::server::client_commands::supported_client_shell_method_names()
             .iter()
@@ -152,6 +152,26 @@ fn learn_tab_lists_redacted_metadata_and_hides_terminal_surface() {
     assert!(state.hits.panes.is_empty());
     assert!(!state.hits.learn_chip.is_empty());
     assert_eq!(state.hits.learn_rows.len(), 1);
+}
+
+#[test]
+fn pending_instruction_detail_points_to_local_review_without_an_approval_action() {
+    let mut state = opened();
+    state.learn_view.changes[0].status = "proposed".into();
+    state.handle_input_bytes(b"\r");
+    let frame = state.compose(110, 30).unwrap();
+    let text = frame
+        .cells
+        .iter()
+        .map(|cell| cell.symbol.as_str())
+        .collect::<String>();
+    assert!(text.contains("mercury learn review"), "{text}");
+    assert!(text.contains("Não aplicada"), "{text}");
+    assert!(!text.contains("u duas vezes para reverter"), "{text}");
+    assert!(requests(&state.handle_input_bytes(b"u")).is_empty());
+    assert!(requests(&state.handle_input_bytes(b"u")).is_empty());
+    assert!(state.learn_view.confirm_undo_id.is_none());
+    assert!(requests(&state.handle_input_bytes(b"a")).is_empty());
 }
 
 #[test]

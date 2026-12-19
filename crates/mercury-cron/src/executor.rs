@@ -2,20 +2,48 @@
 //! timeout/output limits, and owns the pane API; this module never spawns a
 //! shell or places a headless prompt in argv.
 
-use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::time::{timeout, Duration};
+use tokio::time::Duration;
 
 use crate::{Job, JobTarget};
 
 const MAX_PROMPT_FILE: u64 = 128 * 1024;
 const MAX_PROMPT_TOTAL: usize = 512 * 1024;
 const MAX_OUTPUT_STREAM: usize = 256 * 1024;
+
+/// Opens a prompt file without following a final symlink or blocking on a
+/// FIFO/device, requires a regular file (checked on the open descriptor) and
+/// bounds the read.
+fn read_prompt_file(path: &Path) -> Result<String, String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|_| "cannot open prompt file")?;
+    let meta = file.metadata().map_err(|_| "cannot open prompt file")?;
+    if !meta.is_file() {
+        return Err("prompt file must be a regular file".into());
+    }
+    if meta.len() > MAX_PROMPT_FILE {
+        return Err("prompt files exceed size limit".into());
+    }
+    let mut content = String::new();
+    file.take(MAX_PROMPT_FILE + 1)
+        .read_to_string(&mut content)
+        .map_err(|_| "cannot read UTF-8 prompt file")?;
+    if content.len() as u64 > MAX_PROMPT_FILE {
+        return Err("prompt files exceed size limit".into());
+    }
+    Ok(content)
+}
 
 /// Checks the repository precondition of `codex exec` without bypassing its
 /// safety check. Git handles ordinary repositories and linked worktrees.
@@ -261,6 +289,19 @@ fn codex_output(capture: CodexCapture, exit_success: bool) -> CommandOutput {
     }
 }
 
+/// Kills the whole process group of a spawned command (Unix; no-op elsewhere).
+struct KillGroup(Option<u32>);
+
+impl KillGroup {
+    fn kill(&self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.0.filter(|pid| *pid > 0) {
+            // SAFETY: plain syscall; the child was started as its own group leader.
+            unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
+        }
+    }
+}
+
 /// Runs one explicit binary; no shell interpolation or unbounded stdout
 /// buffering. Callers persist the bounded result and classify delivery.
 pub async fn run_command(plan: &CommandPlan) -> Result<CommandOutput, String> {
@@ -275,6 +316,10 @@ pub async fn run_command(plan: &CommandPlan) -> Result<CommandOutput, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // Own process group so a timeout (or exit) can also reap descendants that
+    // keep the output pipes open.
+    #[cfg(unix)]
+    command.process_group(0);
     if let Some(workdir) = &plan.workdir {
         if !workdir.is_dir() {
             return Err("workdir does not exist or is not a directory".into());
@@ -284,6 +329,7 @@ pub async fn run_command(plan: &CommandPlan) -> Result<CommandOutput, String> {
     let mut child = command
         .spawn()
         .map_err(|error| format!("start process: {error}"))?;
+    let group = KillGroup(child.id());
     let stdout = child.stdout.take().ok_or("process stdout unavailable")?;
     let stderr = child.stderr.take().ok_or("process stderr unavailable")?;
     let output_mode = plan.output_mode;
@@ -315,20 +361,35 @@ pub async fn run_command(plan: &CommandPlan) -> Result<CommandOutput, String> {
             .await
             .map_err(|error| format!("wait for process: {error}"))
     };
-    let status = match timeout(Duration::from_secs(plan.timeout_seconds), execution).await {
+    // One deadline covers stdin, the wait and draining both pipes.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(plan.timeout_seconds);
+    let status = match tokio::time::timeout_at(deadline, execution).await {
         Ok(Ok(status)) => status,
         Ok(Err(error)) => {
+            group.kill();
             let _ = child.kill().await;
             return Err(error);
         }
         Err(_) => {
+            group.kill();
             let _ = child.kill().await;
             return Err("process timeout".into());
         }
     };
-    let (mut stdout, stdout_truncated, codex_capture) =
-        stdout_reader.await.map_err(|_| "stdout reader failed")??;
-    let (stderr, stderr_truncated) = stderr_reader.await.map_err(|_| "stderr reader failed")??;
+    // The direct child is gone; descendants must not outlive the run or hold
+    // the pipes open.
+    group.kill();
+    let drained = tokio::time::timeout_at(deadline, async {
+        let stdout = stdout_reader.await.map_err(|_| "stdout reader failed")??;
+        let stderr = stderr_reader.await.map_err(|_| "stderr reader failed")??;
+        Ok::<_, String>((stdout, stderr))
+    })
+    .await;
+    let ((mut stdout, stdout_truncated, codex_capture), (stderr, stderr_truncated)) = match drained
+    {
+        Ok(result) => result?,
+        Err(_) => return Err("process timeout".into()),
+    };
     if output_mode == CommandOutputMode::Claude {
         let mut output = claude_output(&stdout, status.success(), stdout_truncated);
         output.exit_code = status.code();
@@ -384,15 +445,8 @@ pub fn plan(job: &Job) -> Result<ExecutionPlan, String> {
                 input.push_str(&skills.join(", "));
             }
             for path in prompt_files {
-                let mut content = String::new();
-                File::open(path)
-                    .map_err(|_| "cannot open prompt file")?
-                    .take(MAX_PROMPT_FILE + 1)
-                    .read_to_string(&mut content)
-                    .map_err(|_| "cannot read UTF-8 prompt file")?;
-                if content.len() as u64 > MAX_PROMPT_FILE
-                    || input.len().saturating_add(content.len()) > MAX_PROMPT_TOTAL
-                {
+                let content = read_prompt_file(path)?;
+                if input.len().saturating_add(content.len()) > MAX_PROMPT_TOTAL {
                     return Err("prompt files exceed size limit".into());
                 }
                 input.push_str("\n\n--- prompt file ---\n");
@@ -520,6 +574,56 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    fn headless_with_file(path: PathBuf) -> Job {
+        job(JobTarget::Headless {
+            provider: "claude".into(),
+            prompt: "p".into(),
+            prompt_files: vec![path],
+            model: None,
+            effort: None,
+            skills: Vec::new(),
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prompt_file_rejects_symlink_fifo_and_oversize_without_blocking() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("mercury-prompt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let real = root.join("real.txt");
+        std::fs::write(&real, "ok body").unwrap();
+        let ExecutionPlan::Command(ok) = plan(&headless_with_file(real.clone())).unwrap() else {
+            panic!("expected command")
+        };
+        assert!(ok.stdin.unwrap().contains("ok body"));
+
+        let link = root.join("link.txt");
+        symlink(&real, &link).unwrap();
+        assert!(plan(&headless_with_file(link)).is_err());
+
+        let fifo = root.join("fifo");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = headless_with_file(fifo);
+        std::thread::spawn(move || {
+            let _ = tx.send(plan(&job));
+        });
+        let result = rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("plan blocked on FIFO");
+        assert!(result.is_err());
+
+        let big = root.join("big.txt");
+        std::fs::write(&big, vec![b'a'; MAX_PROMPT_FILE as usize + 1]).unwrap();
+        assert!(plan(&headless_with_file(big)).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn scripts_have_no_shell_or_stdin() {
         let job = job(JobTarget::Script {
@@ -551,6 +655,47 @@ mod tests {
         assert_eq!(result.exit_code, Some(0));
         assert_eq!(result.text.trim(), "hello");
         assert!(!result.truncated);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn descendant_holding_pipes_does_not_outlive_the_run() {
+        let plan = CommandPlan {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "sleep 30 & exit 0".into()],
+            stdin: None,
+            workdir: None,
+            timeout_seconds: 10,
+            output_mode: CommandOutputMode::Script,
+        };
+        let started = std::time::Instant::now();
+        let result = run_command(&plan).await.unwrap();
+        assert!(result.success);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_kills_descendants_that_hold_the_pipes() {
+        let marker =
+            std::env::temp_dir().join(format!("mercury-cron-orphan-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let plan = CommandPlan {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                format!("(sleep 3; touch {}) & sleep 30", marker.display()),
+            ],
+            stdin: None,
+            workdir: None,
+            timeout_seconds: 1,
+            output_mode: CommandOutputMode::Script,
+        };
+        assert_eq!(run_command(&plan).await.unwrap_err(), "process timeout");
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let survived = marker.exists();
+        let _ = std::fs::remove_file(&marker);
+        assert!(!survived, "descendant survived the timeout");
     }
 
     #[cfg(unix)]

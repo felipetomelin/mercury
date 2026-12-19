@@ -289,6 +289,7 @@ fn run_config_command(args: &[String]) -> std::io::Result<i32> {
 
     match subcommand {
         "check" => config_check(&args[1..]),
+        "language" => config_language(&args[1..]),
         "reset-keys" => config_reset_keys(&args[1..]),
         "help" | "--help" | "-h" => {
             print_config_help();
@@ -325,6 +326,33 @@ fn config_check(args: &[String]) -> std::io::Result<i32> {
     }
 
     Ok(i32::from(!diagnostics.is_empty()))
+}
+
+fn config_language(args: &[String]) -> std::io::Result<i32> {
+    match args {
+        [] => {}
+        [flag] if matches!(flag.as_str(), "help" | "--help" | "-h") => {
+            eprintln!("usage: mercury config language");
+            return Ok(0);
+        }
+        _ => {
+            eprintln!("usage: mercury config language");
+            return Ok(2);
+        }
+    }
+
+    // An invalid value makes the whole config fall back to defaults; report that
+    // instead of printing a language the user did not choose.
+    let loaded = crate::config::Config::load();
+    if !loaded.diagnostics.is_empty() {
+        for diagnostic in &loaded.diagnostics {
+            eprintln!("{diagnostic}");
+        }
+        eprintln!("run `mercury config check` for details");
+        return Ok(1);
+    }
+    println!("{}", loaded.config.ui.language.as_str());
+    Ok(0)
 }
 
 fn config_reset_keys(args: &[String]) -> std::io::Result<i32> {
@@ -1054,6 +1082,7 @@ fn print_session_error(code: &str, message: &str) {
 fn print_config_help() {
     eprintln!("mercury config commands:");
     eprintln!("  mercury config check  validate config.toml and print diagnostics");
+    eprintln!("  mercury config language  print the interface language (en or pt-BR)");
     eprintln!("  mercury config reset-keys  back up config.toml and remove custom keybindings");
 }
 

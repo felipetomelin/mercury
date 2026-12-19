@@ -249,6 +249,7 @@ pub(crate) fn build_worktree_add_new_branch_command(
         "add".to_string(),
         "-b".to_string(),
         branch.to_string(),
+        "--".to_string(),
         path.display().to_string(),
         base.to_string(),
     ]);
@@ -268,6 +269,7 @@ pub(crate) fn build_worktree_add_existing_branch_command(
     args.extend([
         "worktree".to_string(),
         "add".to_string(),
+        "--".to_string(),
         path.display().to_string(),
         branch.to_string(),
     ]);
@@ -313,6 +315,11 @@ pub(crate) fn run_worktree_add_command(
     base: &str,
     trust_repository: bool,
 ) -> Result<(), String> {
+    for (name, value) in [("branch", branch), ("base", base)] {
+        if value.starts_with('-') {
+            return Err(format!("{name} must not start with '-'"));
+        }
+    }
     let command = if local_branch_exists(repo_root, branch, trust_repository)? {
         build_worktree_add_existing_branch_command(repo_root, path, branch, trust_repository)
     } else {
@@ -616,6 +623,21 @@ mod tests {
             repository_git_args(Path::new("/repo/mercury"), true),
             ["-c", "safe.directory=/repo/mercury", "-C", "/repo/mercury",]
         );
+    }
+
+    #[test]
+    fn worktree_add_rejects_option_shaped_refs_before_git() {
+        for (branch, base) in [("--orphan", "HEAD"), ("new", "--detach")] {
+            let err = run_worktree_add_command(
+                Path::new("/nonexistent-repo"),
+                Path::new("/nonexistent-tree"),
+                branch,
+                base,
+                false,
+            )
+            .unwrap_err();
+            assert!(err.contains("must not start with '-'"), "{err}");
+        }
     }
 
     #[test]
@@ -958,6 +980,7 @@ prunable stale
                 "add",
                 "-b",
                 "worktree/brave-river",
+                "--",
                 "/w/mercury/worktree-brave-river",
                 "HEAD"
             ]
@@ -980,6 +1003,7 @@ prunable stale
                 "/repo/mercury",
                 "worktree",
                 "add",
+                "--",
                 "/w/mercury/worktree-brave-river",
                 "worktree/brave-river"
             ]

@@ -39,6 +39,9 @@ const MAX_ATTACHMENT_REQUEST_BYTES: usize = 24 * 1024 * 1024;
 /// and discarded (streaming, never buffered) so the client can finish writing
 /// and read the error. Beyond it the connection is dropped.
 const MAX_OVERSIZED_DRAIN_BYTES: usize = 64 * 1024 * 1024;
+/// Conexões API simultâneas (uma thread cada). As legítimas são curtas, exceto
+/// assinaturas e esperas; 256 folga para muitos agentes sem permitir exaustão.
+const MAX_API_CONNECTIONS: usize = 256;
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
 pub struct ServerHandle {
@@ -127,6 +130,7 @@ fn start_server_inner(
 
     let running = Arc::new(AtomicBool::new(true));
     let listener_running = Arc::clone(&running);
+    let gate = crate::ipc::ConnectionGate::new(MAX_API_CONNECTIONS);
     let thread = std::thread::spawn(move || {
         run_accept_loop(
             listener.incoming(),
@@ -140,7 +144,7 @@ fn start_server_inner(
                 let connection_running = Arc::clone(&listener_running);
                 #[cfg(unix)]
                 let ssh_agents = ssh_agents.clone();
-                std::thread::spawn(move || {
+                let spawned = gate.spawn("api-conn", move || {
                     if let Err(err) = handle_connection_with_stop(
                         stream,
                         &api_tx,
@@ -154,6 +158,9 @@ fn start_server_inner(
                         warn!(err = %err, "api connection failed");
                     }
                 });
+                if !spawned {
+                    warn!("api connection refused: connection budget exhausted");
+                }
             },
         );
         debug!("api server thread exiting");

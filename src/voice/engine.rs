@@ -126,6 +126,9 @@ impl WhisperCli {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Own process group so descendants can be killed with the engine.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         command
     }
 }
@@ -165,6 +168,20 @@ impl Transcriber for WhisperCli {
                 }
             }
         };
+        // The engine exited: drop any descendant still holding the pipes, then
+        // drain them within the same deadline and while honouring cancellation.
+        kill_group(&child);
+        while !(stdout.is_finished() && stderr.is_finished()) {
+            if cancel.is_cancelled() {
+                return Err(TranscribeError::Cancelled);
+            }
+            if started.elapsed() > self.timeout {
+                return Err(TranscribeError::Failed(
+                    "tempo esgotado na transcrição".into(),
+                ));
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
         let stdout = stdout.join().unwrap_or_default();
         let stderr = stderr.join().unwrap_or_default();
         if !status.success() {
@@ -180,7 +197,19 @@ impl Transcriber for WhisperCli {
     }
 }
 
+/// SIGKILLs the engine's whole process group (Unix; it leads its own group).
+fn kill_group(child: &Child) {
+    #[cfg(unix)]
+    // SAFETY: plain syscall on the group the child leads.
+    unsafe {
+        libc::killpg(child.id() as i32, libc::SIGKILL);
+    }
+    #[cfg(not(unix))]
+    let _ = child;
+}
+
 fn stop_child(child: &mut Child) {
+    kill_group(child);
     let _ = child.kill();
     let _ = child.wait();
 }

@@ -261,6 +261,11 @@ pub struct TerminalConfig {
     pub new_cwd: NewTerminalCwdConfig,
     /// Render Kitty graphics in compatible outer terminals. Default: true.
     pub kitty_graphics: Option<bool>,
+    /// Let programs running in panes set the clipboard with OSC 52. Off by
+    /// default: any pane (including background ones) could otherwise replace
+    /// what the user pastes next. Mercury's own copy actions are unaffected.
+    /// Default: false.
+    pub allow_osc52: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -972,6 +977,8 @@ impl<'de> Deserialize<'de> for PaneBordersConfig {
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
+    /// Interface language for TUI and CLI texts: "en" or "pt-BR". Default: "en".
+    pub language: crate::i18n::Language,
     pub sidebar_width: u16,
     /// Minimum sidebar width (columns) when expanded. Default: 18.
     pub sidebar_min_width: u16,
@@ -1234,6 +1241,7 @@ impl Default for WorktreesConfig {
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
+            language: crate::i18n::Language::En,
             sidebar_width: 26,
             sidebar_min_width: 18,
             sidebar_max_width: 36,
@@ -1557,6 +1565,35 @@ status_indicators = "symbols"
             .unwrap_err()
             .to_string();
         assert!(wrong_type.contains("\"auto\", \"always\", \"off\", or a legacy boolean"));
+    }
+
+    #[test]
+    fn ui_language_defaults_to_english_and_parses_both_values() {
+        use crate::i18n::Language;
+
+        assert_eq!(Config::default().ui.language, Language::En);
+        let missing: Config = toml::from_str("[ui]\nsidebar_width = 30").unwrap();
+        assert_eq!(missing.ui.language, Language::En);
+        let no_ui: Config = toml::from_str("").unwrap();
+        assert_eq!(no_ui.ui.language, Language::En);
+        let en: Config = toml::from_str("[ui]\nlanguage = \"en\"").unwrap();
+        assert_eq!(en.ui.language, Language::En);
+        let pt: Config = toml::from_str("[ui]\nlanguage = \"pt-BR\"").unwrap();
+        assert_eq!(pt.ui.language, Language::PtBr);
+    }
+
+    #[test]
+    fn ui_language_rejects_unknown_values_with_a_clear_error() {
+        for bad in ["\"fr\"", "\"pt\"", "\"PT-BR\"", "\"\"", "3", "true"] {
+            let error = toml::from_str::<Config>(&format!("[ui]\nlanguage = {bad}"))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("language"), "{bad}: {error}");
+        }
+        let error = toml::from_str::<Config>("[ui]\nlanguage = \"fr\"")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("pt-BR"), "{error}");
     }
 
     #[test]
@@ -2083,6 +2120,13 @@ pane_history = true
         let config: Config = toml::from_str(toml).unwrap();
 
         assert!(config.experimental.pane_history);
+    }
+
+    #[test]
+    fn osc52_clipboard_writes_are_off_unless_opted_in() {
+        assert!(!Config::default().terminal.allow_osc52);
+        let config: Config = toml::from_str("[terminal]\nallow_osc52 = true\n").unwrap();
+        assert!(config.terminal.allow_osc52);
     }
 
     #[test]

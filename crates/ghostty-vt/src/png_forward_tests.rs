@@ -230,3 +230,82 @@ fn chunked_png_forwarding_inherits_quiet_mode() {
     assert_eq!(terminal.kitty_image_placements().unwrap()[0].data, bytes);
     assert_eq!(PNG_DECODE_CALLS.get(), before);
 }
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut body = kind.to_vec();
+    body.extend_from_slice(data);
+    let mut out = (data.len() as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&crc32(&body).to_be_bytes());
+    out
+}
+
+/// PNG whose IHDR declares `width`x`height` RGBA8 but carries almost no pixel data.
+fn png_with_declared_size(width: u32, height: u32) -> Vec<u8> {
+    let mut ihdr = width.to_be_bytes().to_vec();
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(png_chunk(b"IHDR", &ihdr));
+    bytes.extend(png_chunk(
+        b"IDAT",
+        &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
+    ));
+    bytes.extend(png_chunk(b"IEND", &[]));
+    bytes
+}
+
+#[test]
+fn decode_png_rejects_huge_declared_dimensions_before_allocating() {
+    let bytes = png_with_declared_size(100_000, 100_000);
+    assert!(bytes.len() < 100);
+    assert!(decode_png_rgba(&bytes).is_none());
+}
+
+#[test]
+fn decode_png_rejects_small_file_that_expands_past_the_image_budget() {
+    // 8000x4000 grayscale zeros compress to a few KiB but need 128 MiB as RGBA.
+    let (width, height) = (8000u32, 4000u32);
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, width, height);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&vec![0; (width * height) as usize])
+            .unwrap();
+    }
+    assert!(bytes.len() < 1024 * 1024);
+    assert!(decode_png_rgba(&bytes).is_none());
+}
+
+#[test]
+fn decode_png_still_accepts_normal_images() {
+    let decoded = decode_png_rgba(&fixture_size(32, 16)).unwrap();
+    assert_eq!(
+        (decoded.width, decoded.height, decoded.data.len()),
+        (32, 16, 32 * 16 * 4)
+    );
+}
+
+#[test]
+fn decode_png_rejects_excessive_side_length() {
+    assert!(decode_png_rgba(&fixture_size(10_001, 1)).is_none());
+}

@@ -203,6 +203,8 @@ const TERMINAL_DATA_COLOR_FOREGROUND: ffi::GhosttyTerminalData = 18;
 const TERMINAL_DATA_COLOR_CURSOR: ffi::GhosttyTerminalData = 20;
 
 const KITTY_IMAGE_STORAGE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+/// Same per-side cap the vendored Kitty graphics code applies (`max_dimension`).
+const PNG_MAX_DIMENSION: u32 = 10_000;
 const APC_MAX_BYTES: usize = 16 * 1024 * 1024;
 const APC_MAX_BYTES_KITTY: usize = 16 * 1024 * 1024;
 pub const KITTY_UNICODE_PLACEHOLDER: u32 = 0x10EEEE;
@@ -755,6 +757,16 @@ fn decode_png_rgba(bytes: &[u8]) -> Option<DecodedPng> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().ok()?;
+    // The IHDR is attacker controlled: bound the decode and the RGBA copy before allocating.
+    let (width, height) = (reader.info().width, reader.info().height);
+    let rgba_bytes = u64::from(width) * u64::from(height) * 4;
+    if width > PNG_MAX_DIMENSION
+        || height > PNG_MAX_DIMENSION
+        || rgba_bytes > KITTY_IMAGE_STORAGE_LIMIT_BYTES
+        || reader.output_buffer_size() as u64 > KITTY_IMAGE_STORAGE_LIMIT_BYTES
+    {
+        return None;
+    }
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).ok()?;
     let frame = &buf[..info.buffer_size()];
@@ -3825,6 +3837,54 @@ mod tests {
         let placements = terminal.kitty_image_placements().unwrap();
         assert_eq!(placements.len(), 1);
         assert_eq!(placements[0].data, [255, 0, 0, 255]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kitty_file_medium_does_not_block_on_fifo_without_writer() {
+        use base64::Engine as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = std::path::PathBuf::from(format!(
+            "/var/tmp/mercury-kitty-fifo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        // Releases a blocked open(2) after 3s so a regression fails instead of hanging
+        // (non-blocking, so this thread never hangs once the reader is gone).
+        let unblock = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                use std::os::unix::fs::OpenOptionsExt as _;
+                let _ = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(path);
+            })
+        };
+        let mut terminal = Terminal::new(10, 5, 0).unwrap();
+        terminal.enable_kitty_graphics().unwrap();
+        let started = std::time::Instant::now();
+        terminal.write(
+            format!(
+                "\x1b_Ga=T,f=32,t=f,i=7,p=3,s=1,v=1,c=1,r=1,q=2;{}\x1b\\",
+                base64::engine::general_purpose::STANDARD.encode(path.to_str().unwrap())
+            )
+            .as_bytes(),
+        );
+        let elapsed = started.elapsed();
+        unblock.join().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "parser blocked {elapsed:?} on a FIFO without a writer"
+        );
+        assert!(terminal.kitty_image_placements().unwrap().is_empty());
     }
 
     #[test]

@@ -331,6 +331,12 @@ impl HeadlessServer {
                 }
                 false
             }
+            AppEvent::ClipboardWrite { .. } if !self.app.state.allow_osc52 => {
+                // Pane output must not rewrite the user's clipboard unless
+                // `terminal.allow_osc52` opts in.
+                debug!("dropped OSC 52 clipboard write (terminal.allow_osc52 is off)");
+                false
+            }
             AppEvent::ClipboardWrite { content } => {
                 // Clipboard writes are client-local side effects. Forward them only to
                 // the foreground client instead of broadcasting to every attached client.

@@ -563,6 +563,7 @@ impl App {
             cjk_ime_agents: parse_cjk_ime_agents(&config.experimental.cjk_ime_agents),
             cjk_ime_cursor_shape: config.experimental.cjk_ime_cursor_shape.to_decscusr(),
             kitty_graphics_enabled: config.kitty_graphics_enabled(),
+            allow_osc52: config.terminal.allow_osc52,
             default_shell: config.terminal.default_shell.clone(),
             shell_mode: config.terminal.shell_mode,
             new_terminal_cwd: config.terminal.new_cwd.clone(),
@@ -964,6 +965,10 @@ impl App {
                 "terminal.kitty_graphics changes require restarting Mercury; kept current setting"
                     .into(),
             );
+        }
+
+        if !invalid_section("terminal") {
+            self.state.allow_osc52 = config.terminal.allow_osc52;
         }
 
         if !invalid_section("experimental") {

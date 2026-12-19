@@ -294,6 +294,37 @@ printf '  Olá mundo \n\n[BLANK_AUDIO]\n segunda linha\n'
     }
 
     #[test]
+    fn descendant_holding_the_pipes_does_not_block_or_survive() {
+        let mut f = fixture("(sleep 4; touch \"$OUT/orphan\") & exit 0", None);
+        f.engine.timeout = Duration::from_secs(30);
+        let started = Instant::now();
+        let outcome = f
+            .engine
+            .transcribe(&pcm(1_600, 16_000.0), &CancelToken::default());
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(std::fs::read_dir(&f.scratch).unwrap().next().is_none());
+        std::thread::sleep(Duration::from_secs(5));
+        assert!(!f.dir.0.join("orphan").exists(), "descendant survived");
+    }
+
+    #[test]
+    fn cancel_kills_descendants_of_the_engine() {
+        let f = fixture("(sleep 3; touch \"$OUT/orphan\") & sleep 30", None);
+        let cancel = CancelToken::default();
+        let remote = cancel.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            remote.cancel();
+        });
+        let outcome = f.engine.transcribe(&pcm(1_600, 16_000.0), &cancel);
+        canceller.join().unwrap();
+        assert_eq!(outcome, Err(TranscribeError::Cancelled));
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(!f.dir.0.join("orphan").exists(), "descendant survived");
+    }
+
+    #[test]
     fn unwritable_scratch_fails_without_running_the_engine() {
         let mut f = fixture("touch \"$OUT/ran\"", None);
         f.engine.scratch_dir = f.dir.0.join("does-not-exist");

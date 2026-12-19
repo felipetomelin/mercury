@@ -22,7 +22,7 @@ async fn one_claim_survives_restart_and_one_review_remains_reversible() {
     fs::create_dir(&root).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
 
-    let target = root.join("AGENTS.md");
+    let target = root.join("Memory.md");
     fs::write(&target, b"Before\n").unwrap();
     let transcript = root.join("session-1.jsonl");
     fs::write(
@@ -37,7 +37,7 @@ async fn one_claim_survives_restart_and_one_review_remains_reversible() {
     let policy = Policy::new(vec![TargetPolicy {
         id: "instructions".into(),
         path: target.clone(),
-        kind: TargetKind::Instructions,
+        kind: TargetKind::Memory,
         max_bytes: 4096,
     }])
     .unwrap();

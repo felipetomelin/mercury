@@ -62,43 +62,68 @@ pub(crate) fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
 
 static PUBLISH_NEXT: AtomicUsize = AtomicUsize::new(0);
 /// Publish complete bytes without replacing a file created by another editor.
+/// Staging and link happen relative to one pinned parent descriptor, so a
+/// swapped ancestor cannot redirect the write outside the vault.
+#[cfg(unix)]
 pub(crate) fn publish_new(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
-    let parent = path.parent().ok_or(Error::UnsafePath)?;
-    crate::ingest::check_components(parent)?;
-    let staging = parent.join(format!(
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    let parent_path = path.parent().ok_or(Error::UnsafePath)?;
+    crate::ingest::check_components(parent_path)?;
+    #[cfg(test)]
+    crate::ingest::race_point();
+    let (parent, name) = crate::ingest::open_parent(path)?;
+    let pfd = parent.as_raw_fd();
+    let staging = std::ffi::CString::new(format!(
         ".mercury-publish-{}-{}.tmp",
         std::process::id(),
         PUBLISH_NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    ))
+    .map_err(|_| Error::UnsafePath)?;
+    // SAFETY: pfd is a live directory fd; staging is NUL-terminated.
+    let fd = unsafe {
+        libc::openat(
+            pfd,
+            staging.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600 as libc::c_uint,
+        )
+    };
+    if fd < 0 {
+        return Err(Error::Io(std::io::Error::last_os_error()));
     }
-    let mut file = options.open(&staging)?;
-    struct Cleanup(std::path::PathBuf);
+    // SAFETY: fd was just opened and is exclusively owned.
+    let mut file = unsafe { fs::File::from_raw_fd(fd) };
+    struct Cleanup(libc::c_int, std::ffi::CString);
     impl Drop for Cleanup {
         fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
+            // SAFETY: the parent File outlives this guard (declared earlier).
+            unsafe { libc::unlinkat(self.0, self.1.as_ptr(), 0) };
         }
     }
-    let _cleanup = Cleanup(staging.clone());
+    let _cleanup = Cleanup(pfd, staging.clone());
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
     // Atomic create-new semantics; rename would overwrite a racing human file.
-    fs::hard_link(&staging, path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
+    // SAFETY: both dir fds are the same live parent; names are NUL-terminated.
+    let rc = unsafe { libc::linkat(pfd, staging.as_ptr(), pfd, name.as_ptr(), 0) };
+    if rc != 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(if e.kind() == std::io::ErrorKind::AlreadyExists {
             Error::Conflict
         } else {
             Error::Io(e)
-        }
-    })?;
-    fs::File::open(parent)?.sync_all()?;
+        });
+    }
+    parent.sync_all()?;
     Ok(())
+}
+#[cfg(not(unix))]
+pub(crate) fn publish_new(_path: &Path, _bytes: &[u8]) -> Result<()> {
+    Err(Error::Invalid(
+        "private knowledge storage requires Unix permissions",
+    ))
 }
 impl Index {
     pub fn open(root: &Path) -> Result<Self> {

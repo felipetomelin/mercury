@@ -11,6 +11,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{agent_label, parse_agent_label, Agent};
+pub(crate) mod signing;
 
 pub(crate) const MANIFEST_ENGINE_VERSION: u32 = 3;
 const DEFAULT_CATALOG_URL: &str = crate::update::AGENT_DETECTION_CATALOG_URL;
@@ -168,11 +169,13 @@ struct CatalogAgent {
     sha256: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct FeedWithCatalog {
     agent_detection: Option<FeedCatalogPin>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct FeedCatalogPin {
     sha256: String,
@@ -257,20 +260,10 @@ pub(crate) struct ManifestUpdateOutput {
 }
 
 pub(crate) fn check_and_update() -> Result<ManifestUpdateOutput, String> {
-    // An explicit override (tests, local mirrors) is used as-is, unpinned.
-    // The default source is the GitHub Releases feed, verified against the
-    // SHA-256 pinned in latest.json. Any failure is an Err: the caller keeps
-    // the bundled and previously committed manifests.
-    if std::env::var(CATALOG_URL_ENV)
-        .ok()
-        .map(|value| !value.trim().is_empty())
-        .unwrap_or(false)
-    {
-        return check_and_update_from_url(&catalog_url(), None, &fetch_text);
-    }
-    check_release_catalog(&fetch_text)
+    signing::check(&catalog_url(), &fetch_text)
 }
 
+#[cfg(test)]
 fn check_release_catalog(
     fetch: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<ManifestUpdateOutput, String> {
@@ -307,12 +300,17 @@ fn check_and_update_from_url(
         match fetch(&manifest_url)
             .map_err(|err| format!("fetch failed: {err}"))
             .and_then(|content| {
+                match entry.sha256.as_deref() {
+                    Some(expected) => {
+                        verify_sha256(&format!("manifest {agent_id}"), &content, expected)?
+                    }
+                    None if pinned_sha256.is_some() => {
+                        return Err(format!("catalog entry {agent_id} has no sha256"))
+                    }
+                    None => {}
+                }
                 if pinned_sha256.is_some() {
-                    let expected = entry
-                        .sha256
-                        .as_deref()
-                        .ok_or_else(|| format!("catalog entry {agent_id} has no sha256"))?;
-                    verify_sha256(&format!("manifest {agent_id}"), &content, expected)?;
+                    enforce_version_ceiling(entry.agent, &content, check_time)?;
                 }
                 process_agent_manifest(entry.agent, &content, check_time)
             }) {
@@ -374,13 +372,54 @@ fn check_and_update_from_url(
     })
 }
 
+/// Manifest versions are dated (`YYYY.MM.DD.N`). A version dated more than
+/// this many days after the local clock is not a release: it only serves to
+/// win every later comparison and pin a poisoned cache.
+const MAX_VERSION_FUTURE_DAYS: u64 = 2;
+
+fn manifest_version_ceiling(now_unix: u64) -> ManifestVersion {
+    // Civil date from days since the epoch (Howard Hinnant's algorithm).
+    let days = (now_unix / 86_400 + MAX_VERSION_FUTURE_DAYS) as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    ManifestVersion(format!("{year}.{month}.{day}.{}", u32::MAX))
+}
+
+/// Rejects a manifest dated implausibly far ahead and discards a cached one
+/// that already is, so a poisoned future version cannot outrank every real
+/// release forever. Applied to the pinned release catalog only.
+fn enforce_version_ceiling(agent: Agent, content: &str, now: u64) -> Result<(), String> {
+    let ceiling = manifest_version_ceiling(now);
+    let parsed = super::manifest::parse_remote_manifest_for_agent(agent, content)?;
+    if parsed.version > ceiling {
+        return Err(format!(
+            "remote version {} is in the future (limit {ceiling})",
+            parsed.version
+        ));
+    }
+    if raw_cached_remote_version(agent).is_some_and(|cached| cached > ceiling) {
+        tracing::warn!(
+            agent = agent_label(agent),
+            "discarding cached manifest with a version in the future"
+        );
+        fs::remove_file(remote_manifest_path(agent)).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
 fn process_agent_manifest(
     agent: Agent,
     content: &str,
     _check_time: u64,
 ) -> Result<Option<ManifestUpdateCommit>, String> {
     let parsed = super::manifest::parse_remote_manifest_for_agent(agent, content)?;
-    if let Some(current) = cached_remote_version(agent) {
+    if let Some(current) = raw_cached_remote_version(agent) {
         match parsed.version.cmp(&current) {
             Ordering::Less => {
                 return Err(format!(
@@ -485,6 +524,14 @@ pub(crate) fn remote_manifest_path(agent: Agent) -> PathBuf {
 }
 
 pub(crate) fn cached_remote_version(agent: Agent) -> Option<ManifestVersion> {
+    let content = signing::authenticated_content(agent).ok()?;
+    super::manifest::parse_remote_manifest_for_agent(agent, &content)
+        .ok()
+        .map(|parsed| parsed.version)
+}
+
+// Only the already-authenticated/staged updater uses raw bytes for commit comparisons.
+fn raw_cached_remote_version(agent: Agent) -> Option<ManifestVersion> {
     let content = fs::read_to_string(remote_manifest_path(agent)).ok()?;
     super::manifest::parse_remote_manifest_for_agent(agent, &content)
         .ok()
@@ -570,11 +617,30 @@ fn catalog_url() -> String {
         .unwrap_or_else(|| DEFAULT_CATALOG_URL.to_string())
 }
 
+fn require_https(url: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| "HTTPS required: invalid URL".to_string())?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err("HTTPS required (no credentials or fragment)".to_string());
+    }
+    Ok(())
+}
+
 fn fetch_text(url: &str) -> Result<String, String> {
+    require_https(url)?;
     let max_fetch_bytes = MAX_FETCH_BYTES.to_string();
     let mut child = crate::noninteractive_process::curl_command()
         .args([
+            "-q",
             "-sfL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
             "--retry",
             "2",
             "--connect-timeout",
@@ -651,7 +717,7 @@ fn now_nanos() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn remote_manifest(version: &str, contains: &str) -> String {
+    pub(super) fn remote_manifest(version: &str, contains: &str) -> String {
         remote_manifest_for("codex", version, contains)
     }
 
@@ -671,7 +737,7 @@ contains = ["{contains}"]
         )
     }
 
-    fn with_state_dir<T>(name: &str, f: impl FnOnce() -> T) -> T {
+    pub(super) fn with_state_dir<T>(name: &str, f: impl FnOnce() -> T) -> T {
         let _guard = crate::config::test_config_env_lock().lock().unwrap();
         let old_config = std::env::var_os("XDG_CONFIG_HOME");
         let old_state = std::env::var_os("XDG_STATE_HOME");
@@ -697,6 +763,17 @@ contains = ["{contains}"]
         crate::detect::manifest::reload_manifests();
         let _ = fs::remove_dir_all(&dir);
         result
+    }
+
+    #[test]
+    fn transport_rejects_non_https_before_spawning_curl() {
+        for url in [
+            "file:///does-not-exist",
+            "http://127.0.0.1:1/index.toml",
+            "ftp://example.com/index",
+        ] {
+            assert!(fetch_text(url).unwrap_err().contains("HTTPS required"));
+        }
     }
 
     #[test]
@@ -738,222 +815,31 @@ contains = ["{contains}"]
     }
 
     #[test]
-    fn auto_update_reloads_manifest_cache_after_remote_commit() {
-        with_state_dir("auto-update-reloads-cache", || {
-            let old_catalog_url = std::env::var_os(CATALOG_URL_ENV);
-            let web_dir = std::env::temp_dir().join(format!(
-                "mercury-manifest-update-web-{}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&web_dir);
-            fs::create_dir_all(&web_dir).unwrap();
-            fs::write(
-                web_dir.join("index.toml"),
-                r#"
-schema_version = 1
-
-[[agents]]
-id = "codex"
-path = "codex.toml"
-"#,
-            )
-            .unwrap();
-            fs::write(
-                web_dir.join("codex.toml"),
-                remote_manifest("9999.01.01.1", "auto-update-ready"),
-            )
-            .unwrap();
-            std::env::set_var(
-                CATALOG_URL_ENV,
-                format!(
-                    "file:///{}",
-                    web_dir
-                        .join("index.toml")
-                        .to_string_lossy()
-                        .replace('\\', "/")
-                        .trim_start_matches('/')
-                ),
-            );
-
+    fn auto_update_rejects_file_override_and_keeps_bundled() {
+        with_state_dir("file-override-rejected", || {
+            let old = std::env::var_os(CATALOG_URL_ENV);
+            std::env::set_var(CATALOG_URL_ENV, "file:///unsigned/index.toml");
             let (tx, mut rx) = tokio::sync::mpsc::channel(1);
             auto_update(tx);
-
-            let event = rx.try_recv().expect("manifest update event");
-            let crate::events::AppEvent::AgentDetectionManifestsUpdated { updated, .. } = event
-            else {
-                panic!("unexpected event");
-            };
-            assert_eq!(updated.len(), 1);
-            assert_eq!(updated[0].agent, Agent::Codex);
-
-            let explain = crate::detect::manifest::explain(Agent::Codex, "auto-update-ready");
-            assert_eq!(explain.state, crate::detect::AgentState::Idle);
-            assert!(matches!(
-                explain.source,
-                Some(crate::detect::manifest::ManifestSource::Remote { .. })
-            ));
-            assert_eq!(
-                explain.matched_rule.as_ref().map(|rule| rule.id.as_str()),
-                Some("idle")
-            );
-
-            match old_catalog_url {
-                Some(value) => std::env::set_var(CATALOG_URL_ENV, value),
-                None => std::env::remove_var(CATALOG_URL_ENV),
-            }
-            let _ = fs::remove_dir_all(&web_dir);
-        });
-    }
-
-    #[test]
-    fn auto_update_reloads_manifest_cache_when_remote_is_already_current() {
-        with_state_dir("auto-update-reloads-current-cache", || {
-            let initial = remote_manifest("9999.01.01.1", "initial-ready");
-            process_agent_manifest(Agent::Codex, &initial, 1).unwrap();
-            crate::detect::manifest::reload_manifests();
-
-            let old_catalog_url = std::env::var_os(CATALOG_URL_ENV);
-            let web_dir = std::env::temp_dir().join(format!(
-                "mercury-manifest-update-current-web-{}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&web_dir);
-            fs::create_dir_all(&web_dir).unwrap();
-            fs::write(
-                web_dir.join("index.toml"),
-                r#"
-schema_version = 1
-
-[[agents]]
-id = "codex"
-path = "codex.toml"
-"#,
-            )
-            .unwrap();
-            let current = remote_manifest("9999.01.01.2", "current-ready");
-            fs::write(web_dir.join("codex.toml"), &current).unwrap();
-            fs::write(remote_manifest_path(Agent::Codex), current).unwrap();
-            std::env::set_var(
-                CATALOG_URL_ENV,
-                format!(
-                    "file:///{}",
-                    web_dir
-                        .join("index.toml")
-                        .to_string_lossy()
-                        .replace('\\', "/")
-                        .trim_start_matches('/')
-                ),
-            );
-
-            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-            auto_update(tx);
-
-            let event = rx.try_recv().expect("manifest update event");
-            let crate::events::AppEvent::AgentDetectionManifestsUpdated { updated, .. } = event
-            else {
-                panic!("unexpected event");
-            };
-            assert!(updated.is_empty());
-
-            let explain = crate::detect::manifest::explain(Agent::Codex, "current-ready");
-            assert_eq!(explain.state, crate::detect::AgentState::Idle);
-            assert_eq!(explain.manifest_version.as_deref(), Some("9999.01.01.2"));
-            assert_eq!(
-                explain.matched_rule.as_ref().map(|rule| rule.id.as_str()),
-                Some("idle")
-            );
-
-            match old_catalog_url {
-                Some(value) => std::env::set_var(CATALOG_URL_ENV, value),
-                None => std::env::remove_var(CATALOG_URL_ENV),
-            }
-            let _ = fs::remove_dir_all(&web_dir);
-        });
-    }
-
-    #[test]
-    fn auto_update_does_not_reload_agents_whose_check_failed() {
-        with_state_dir("auto-update-skips-failed-agent", || {
-            let initial_codex = remote_manifest("9999.01.01.1", "codex-initial-ready");
-            process_agent_manifest(Agent::Codex, &initial_codex, 1).unwrap();
-            let initial_cursor =
-                remote_manifest_for("cursor", "9999.01.01.1", "cursor-initial-ready");
-            process_agent_manifest(Agent::Cursor, &initial_cursor, 1).unwrap();
-            crate::detect::manifest::reload_manifests();
-
-            let old_catalog_url = std::env::var_os(CATALOG_URL_ENV);
-            let web_dir = std::env::temp_dir().join(format!(
-                "mercury-manifest-update-partial-web-{}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&web_dir);
-            fs::create_dir_all(&web_dir).unwrap();
-            fs::write(
-                web_dir.join("index.toml"),
-                r#"
-schema_version = 1
-
-[[agents]]
-id = "codex"
-path = "codex.toml"
-
-[[agents]]
-id = "cursor"
-path = "missing-cursor.toml"
-"#,
-            )
-            .unwrap();
-            let current_codex = remote_manifest("9999.01.01.2", "codex-current-ready");
-            fs::write(web_dir.join("codex.toml"), &current_codex).unwrap();
-            fs::write(remote_manifest_path(Agent::Codex), current_codex).unwrap();
-            fs::write(
-                remote_manifest_path(Agent::Cursor),
-                remote_manifest_for("cursor", "9999.01.01.2", "cursor-current-ready"),
-            )
-            .unwrap();
-            std::env::set_var(
-                CATALOG_URL_ENV,
-                format!(
-                    "file:///{}",
-                    web_dir
-                        .join("index.toml")
-                        .to_string_lossy()
-                        .replace('\\', "/")
-                        .trim_start_matches('/')
-                ),
-            );
-
-            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-            auto_update(tx);
-
-            let event = rx.try_recv().expect("manifest update event");
             let crate::events::AppEvent::AgentDetectionManifestsUpdated {
-                updated, activated, ..
-            } = event
+                updated,
+                activated,
+                status,
+            } = rx.try_recv().unwrap()
             else {
-                panic!("unexpected event");
+                panic!("unexpected event")
             };
             assert!(updated.is_empty());
-            assert_eq!(activated, vec![Agent::Codex]);
-
-            let codex = crate::detect::manifest::explain(Agent::Codex, "codex-current-ready");
-            assert_eq!(codex.manifest_version.as_deref(), Some("9999.01.01.2"));
-            assert_eq!(
-                codex.matched_rule.as_ref().map(|rule| rule.id.as_str()),
-                Some("idle")
-            );
-            let cursor = crate::detect::manifest::explain(Agent::Cursor, "cursor-initial-ready");
-            assert_eq!(cursor.manifest_version.as_deref(), Some("9999.01.01.1"));
-            assert_eq!(
-                cursor.matched_rule.as_ref().map(|rule| rule.id.as_str()),
-                Some("idle")
-            );
-
-            match old_catalog_url {
+            assert!(activated.is_empty());
+            assert!(status.last_result.unwrap().contains("HTTPS required"));
+            assert!(matches!(
+                super::super::manifest::explain(Agent::Codex, "unsigned").source,
+                Some(super::super::manifest::ManifestSource::Bundled)
+            ));
+            match old {
                 Some(value) => std::env::set_var(CATALOG_URL_ENV, value),
                 None => std::env::remove_var(CATALOG_URL_ENV),
             }
-            let _ = fs::remove_dir_all(&web_dir);
         });
     }
 
@@ -1176,6 +1062,70 @@ path = "../codex.toml"
                 "failed"
             );
         });
+    }
+
+    #[test]
+    fn pinned_catalog_rejects_far_future_manifest_version() {
+        with_state_dir("pinned-future-version", || {
+            let body = remote_manifest("9999.01.01.1", "poison");
+            let index = fixture_index(&sha(&body));
+            let fetch = fixture_feed(&sha(&index), &sha(&body), &body);
+            let output = check_release_catalog(&fetch).unwrap();
+            assert!(output.updated.is_empty());
+            let status = output.status.agent_status(Agent::Codex).unwrap();
+            assert_eq!(status.last_result, "failed");
+            assert!(status.last_error.unwrap().contains("in the future"));
+            assert!(!remote_manifest_path(Agent::Codex).exists());
+        });
+    }
+
+    #[test]
+    fn pinned_catalog_replaces_cache_poisoned_with_future_version() {
+        with_state_dir("pinned-poisoned-cache", || {
+            commit_remote_manifest(Agent::Codex, &remote_manifest("9999.01.01.1", "poison"))
+                .unwrap();
+            let body = remote_manifest("2026.1", "legit");
+            let index = fixture_index(&sha(&body));
+            let fetch = fixture_feed(&sha(&index), &sha(&body), &body);
+            let output = check_release_catalog(&fetch).unwrap();
+            assert_eq!(output.updated.len(), 1);
+            assert_eq!(
+                fs::read_to_string(remote_manifest_path(Agent::Codex)).unwrap(),
+                body
+            );
+        });
+    }
+
+    #[test]
+    fn unpinned_catalog_still_verifies_entry_hash_when_present() {
+        with_state_dir("unpinned-entry-hash", || {
+            let body = remote_manifest("2026.1", "x");
+            let index = fixture_index(&"0".repeat(64));
+            let fetch = move |url: &str| {
+                if url.ends_with("index.toml") {
+                    Ok(index.clone())
+                } else {
+                    Ok(body.clone())
+                }
+            };
+            let output =
+                check_and_update_from_url("https://mirror.example/index.toml", None, &fetch)
+                    .unwrap();
+            assert!(output.updated.is_empty());
+            let status = output.status.agent_status(Agent::Codex).unwrap();
+            assert!(status.last_error.unwrap().contains("sha256 mismatch"));
+            assert!(!remote_manifest_path(Agent::Codex).exists());
+        });
+    }
+
+    #[test]
+    fn manifest_version_ceiling_is_two_days_ahead_of_clock() {
+        // 2026-12-17T00:00:00Z
+        let now = 1_797_465_600;
+        let ceiling = manifest_version_ceiling(now);
+        assert!(ManifestVersion::parse("2026.12.19.7").unwrap() <= ceiling);
+        assert!(ManifestVersion::parse("2026.12.20.1").unwrap() > ceiling);
+        assert!(ManifestVersion::parse("2026.1").unwrap() <= ceiling);
     }
 
     #[test]

@@ -143,7 +143,7 @@ fn explicit_job_target_uses_only_verified_applied_change_as_boundary() {
     let policy = Policy::new(vec![TargetPolicy {
         id: "project".into(),
         path: target.clone(),
-        kind: TargetKind::Instructions,
+        kind: TargetKind::Memory,
         max_bytes: 4096,
     }])
     .unwrap();

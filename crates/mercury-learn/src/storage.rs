@@ -16,6 +16,7 @@ const MAX_BACKUP_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeStatus {
+    Proposed,
     Prepared,
     Applied,
     UndoPrepared,
@@ -33,6 +34,7 @@ pub enum TriggerStatus {
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ChangeCounts {
+    pub proposed: u64,
     pub prepared: u64,
     pub applied: u64,
     pub undo_prepared: u64,
@@ -125,6 +127,7 @@ impl TriggerStatus {
 impl ChangeStatus {
     fn as_str(self) -> &'static str {
         match self {
+            Self::Proposed => "proposed",
             Self::Prepared => "prepared",
             Self::Applied => "applied",
             Self::UndoPrepared => "undo_prepared",
@@ -136,6 +139,7 @@ impl ChangeStatus {
 
     fn parse(value: &str) -> Result<Self, StorageError> {
         match value {
+            "proposed" => Ok(Self::Proposed),
             "prepared" => Ok(Self::Prepared),
             "applied" => Ok(Self::Applied),
             "undo_prepared" => Ok(Self::UndoPrepared),
@@ -227,7 +231,7 @@ impl Storage {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if !(0..=4).contains(&version) {
+        if !(0..=5).contains(&version) {
             return Err(StorageError::Corrupt);
         }
         if version == 1 {
@@ -355,6 +359,31 @@ impl Storage {
             }
             connection.pragma_update(None, "user_version", 4)?;
         }
+        if version < 5 {
+            connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE changes RENAME TO changes_v4;
+                 CREATE TABLE changes (
+                    id TEXT PRIMARY KEY,
+                    target_id TEXT NOT NULL,
+                    target_path TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    before_hash TEXT NOT NULL,
+                    after_hash TEXT NOT NULL,
+                    backup_name TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL CHECK(status IN ('proposed','prepared','applied','undo_prepared','conflict','failed','undone')),
+                    created_at_ms INTEGER NOT NULL,
+                    applied_at_ms INTEGER
+                 );
+                 INSERT INTO changes SELECT * FROM changes_v4 ORDER BY rowid;
+                 DROP TABLE changes_v4;
+                 CREATE INDEX changes_created_at ON changes(created_at_ms);
+                 CREATE INDEX changes_status ON changes(status);
+                 PRAGMA user_version=5;
+                 COMMIT;",
+            )?;
+        }
         sync_directory(root)?;
         if let Some(parent) = root.parent() {
             sync_directory(parent)?;
@@ -366,6 +395,21 @@ impl Storage {
     }
 
     pub fn prepare(&mut self, change: PrepareChange<'_>) -> Result<ChangeRecord, StorageError> {
+        self.save_change(change, ChangeStatus::Prepared)
+    }
+
+    pub(crate) fn propose(
+        &mut self,
+        change: PrepareChange<'_>,
+    ) -> Result<ChangeRecord, StorageError> {
+        self.save_change(change, ChangeStatus::Proposed)
+    }
+
+    fn save_change(
+        &mut self,
+        change: PrepareChange<'_>,
+        status: ChangeStatus,
+    ) -> Result<ChangeRecord, StorageError> {
         if change.target_id.is_empty()
             || change.target_id.len() > 64
             || !change.target_path.is_absolute()
@@ -436,7 +480,7 @@ impl Storage {
             before_hash: hash(change.before_bytes),
             after_hash: hash(change.after_bytes),
             backup_name,
-            status: ChangeStatus::Prepared,
+            status,
             created_at_ms,
         };
         if let Err(error) = self.connection.execute(
@@ -685,6 +729,7 @@ impl Storage {
             let (status, count) = row?;
             let count = u64::try_from(count).map_err(|_| StorageError::Corrupt)?;
             match ChangeStatus::parse(&status)? {
+                ChangeStatus::Proposed => result.changes.proposed = count,
                 ChangeStatus::Prepared => result.changes.prepared = count,
                 ChangeStatus::Applied => result.changes.applied = count,
                 ChangeStatus::UndoPrepared => result.changes.undo_prepared = count,

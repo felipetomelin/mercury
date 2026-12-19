@@ -66,6 +66,13 @@ impl App {
                     format!("a message accepts at most {max} attachments"),
                 )
             }
+            Err(AttachmentError::StorageQuotaExceeded) => {
+                return encode_error(
+                    id,
+                    "attachment_storage_full",
+                    "attachment staging storage is full; try again later",
+                )
+            }
             Err(AttachmentError::InvalidMessageId) => {
                 return encode_error(
                     id,
